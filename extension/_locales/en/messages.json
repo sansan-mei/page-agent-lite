@@ -1037,8 +1037,11 @@
   "spFileApprovalTitle": {
     "message": "Allow these file uploads?"
   },
+  "spFileGrant": {
+    "message": "This task session may upload files to {1}, including files added later"
+  },
   "spFileApprovalText": {
-    "message": "Selecting a file only authorizes its use. Allowing this request sends its contents to the web page below."
+    "message": "Allowing sends files to the webpage below. Allow for this task covers files added later in this task session, only on this tab and site. You can revoke it anytime."
   },
   "spFileRemove": {
     "message": "Remove"

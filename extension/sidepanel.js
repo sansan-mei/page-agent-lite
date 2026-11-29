@@ -106,12 +106,14 @@
     for(const id of ['attachment-approve','attachment-approve-task','attachment-reject'])$(id).disabled=busy||!attachmentRequest;
     const attachmentGrant=!historyOpen&&current?.attachmentApproval?.scope==='task'&&current.status!=='ended'?current.attachmentApproval:null;
     $('attachment-grant').hidden=!attachmentGrant;$('attachment-grant-text').textContent=attachmentGrant?t('spAttachmentGrant'):'';$('attachment-revoke').disabled=busy||!attachmentGrant;
+    const fileGrant=!historyOpen&&current?.fileApproval?.scope==='task'&&current.status!=='ended'?current.fileApproval:null;
+    $('file-grant').hidden=!fileGrant;$('file-grant-text').textContent=fileGrant?t('spFileGrant',fileGrant.origin):'';$('file-revoke').disabled=busy||!fileGrant;
     const fileRequest=!historyOpen?current?.fileRequest:null;
     $('file-approval').hidden=!fileRequest;
     $('file-destination').textContent=fileRequest?.url||'';
     $('file-target').textContent=fileRequest?.label||'';
     $('file-request-names').replaceChildren(...(fileRequest?.files||[]).map(file=>{const li=document.createElement('li');li.textContent=file.name;return li;}));
-    for(const id of ['file-approve','file-reject'])$(id).disabled=busy||!fileRequest;
+    for(const id of ['file-approve','file-approve-task','file-reject'])$(id).disabled=busy||!fileRequest;
     renderFileList('task-files',task?.files||[],true);
     renderFileList('file-drafts',fileDrafts,false);
     // Pending run_script: the full code is shown as text only (never parsed as HTML) before the user decides.
@@ -451,7 +453,8 @@
       }
     }catch{$('status').textContent=t('spFileFailed');}finally{addingFiles=false;render();}
   }
-  for(const [id,allow] of [['file-approve',true],['file-reject',false]])$(id).addEventListener('click',()=>{if(task?.fileRequest)void action('task:file-approval',{taskId:task.taskId,requestId:task.fileRequest.id,allow,scope:'once'});});
+  $('file-revoke').addEventListener('click',()=>{if(task?.fileApproval)void action('task:file-revoke',{taskId:task.taskId});});
+  for(const [id,allow,scope] of [['file-approve',true,'once'],['file-approve-task',true,'task'],['file-reject',false,'once']])$(id).addEventListener('click',()=>{if(task?.fileRequest)void action('task:file-approval',{taskId:task.taskId,requestId:task.fileRequest.id,allow,scope});});
   // Task images: compressed and stored as drafts in IndexedDB here; only their ids go with the next send.
   const A=globalThis.PageAgentAttachments;let drafts=[],adding=false;
   const imageRoom=()=>A.PER_TASK-drafts.length-(ongoingTask()?task.attachments?.length||0:0);

@@ -121,7 +121,7 @@ chrome.runtime.onMessage.addListener((m,s,respond)=>{
       const managementSender=s.id===chrome.runtime.id&&s.url===chrome.runtime.getURL('options.html')&&(s.frameId===undefined||s.frameId===0)&&['task:site-memory','task:site-memory-change'].includes(m.type);
       if((!panelSender(s)&&!managementSender)||!Number.isInteger(m.tabId)||m.tabId<0)throw new Error('拒绝访问任务');
       // Commands on a non-executing member tab act on its task's executing tab; notes stay per tab.
-      const taskTab=['task:get','task:sensitive-access','task:tab-access','task:script-approval','task:script-revoke','task:input-approval','task:input-revoke','task:file-approval','task:file-remove','task:attachment-approval','task:attachment-revoke','task:members','task:member-change','task:scope-change','task:diagnostics','task:finish','task:resume','task:stop','task:takeover','task:choose','task:approve','task:clear','task:goal-mode'].includes(m.type)&&runtime.resolve?await runtime.resolve(m.tabId):m.tabId;
+      const taskTab=['task:get','task:sensitive-access','task:tab-access','task:script-approval','task:script-revoke','task:input-approval','task:input-revoke','task:file-approval','task:file-revoke','task:file-remove','task:attachment-approval','task:attachment-revoke','task:members','task:member-change','task:scope-change','task:diagnostics','task:finish','task:resume','task:stop','task:takeover','task:choose','task:approve','task:clear','task:goal-mode'].includes(m.type)&&runtime.resolve?await runtime.resolve(m.tabId):m.tabId;
       if(m.type==='task:get'){
         const task=await runtime.get(taskTab);
         if(!task)return task;
@@ -133,9 +133,10 @@ chrome.runtime.onMessage.addListener((m,s,respond)=>{
       if(m.type==='task:attachment-approval')return runtime.attachmentApproval(taskTab,{taskId:m.taskId,requestId:m.requestId,allow:m.allow,scope:m.scope});
       if(m.type==='task:attachment-revoke')return runtime.revokeAttachmentApproval(taskTab,{taskId:m.taskId});
       if(m.type==='task:file-approval'){
-        if(typeof m.taskId!=='string'||typeof m.requestId!=='string'||typeof m.allow!=='boolean'||m.scope!==undefined&&m.scope!=='once')throw new Error('文件上传确认无效');
-        return runtime.fileApproval(taskTab,{taskId:m.taskId,requestId:m.requestId,allow:m.allow,scope:'once'});
+        if(typeof m.taskId!=='string'||typeof m.requestId!=='string'||typeof m.allow!=='boolean'||m.scope!==undefined&&!['once','task'].includes(m.scope)||m.scope==='task'&&!m.allow)throw new Error('文件上传确认无效');
+        return runtime.fileApproval(taskTab,{taskId:m.taskId,requestId:m.requestId,allow:m.allow,scope:m.scope||'once'});
       }
+      if(m.type==='task:file-revoke')return runtime.revokeFileApproval(taskTab,{taskId:m.taskId});
       if(m.type==='task:file-remove'){
         if(typeof m.taskId!=='string'||typeof m.id!=='string')throw new Error('文件参数无效');
         return runtime.removeFile(taskTab,{taskId:m.taskId,id:m.id});

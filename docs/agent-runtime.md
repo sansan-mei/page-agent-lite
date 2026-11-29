@@ -125,7 +125,7 @@ pending 是执行所需的完整待执行记录（真实输入的带 `inputKind`
 
 ## 文件上传批准
 
-`upload_file` 校验文件属于本任务且目标不在跨源框架后，暂停为 `file_approval`，保存 `fileRequest`。只有可信侧栏的 `task:file-approval` 能按 requestId 批准或拒绝；侧栏显示文件名、接收网址与目标标签。仅允许一次，不接受任务级或「始终允许」，其他脚本/调试授权不替代上传批准。
+`upload_file` 校验文件属于本任务且目标不在跨源框架后，有效任务会话授权可直接执行；否则暂停为 `file_approval`，保存 `fileRequest`。只有可信侧栏的 `task:file-approval` 能按 requestId 批准或拒绝；侧栏显示文件名、接收网址与目标标签。支持一次或本任务会话批准，拒绝仅针对此次上传。任务授权 `fileApproval={scope:'task',origin,tabId,grantedAt}` 覆盖后续添加的文件，不绑定文件 ID；结束任务或切换执行标签页/来源时清除，无跨任务的始终允许。撤销授权会轮换代次、暂停任务并作废未派发上传；已经 executing 的动作保留检查点，晚到的文件读取不得派发。其他脚本/调试授权不替代上传批准。
 
 批准后再核对任务、运行代次、标签页、URL、来源、文档和快照目标；写入 `executing` 检查点后才从文件存储读取已批准 ID 的载荷并派发。拒绝记 `FILE_UPLOAD_DENIED`，不得重复请求同一上传。停止、接管、补充指令、导航或页面变化丢弃待批准/未派发的批准请求（`FILE_UPLOAD_DISCARDED` 或过期结果），旧请求不得执行。进入 executing 后中断只读核对或暂停，结果不确定绝不重放。
 

@@ -31,6 +31,43 @@ function fixture(plans=[upload()],extra={}){
 async function paused(f){await f.runtime.submit(1,'Upload the selected report',{files:['file_a']});await f.runtime.tick(1);const t=await f.runtime.get(1);assert.equal(t.reason,'file_approval');return t;}
 const decision=(t,allow=true,scope='once')=>({taskId:t.taskId,requestId:t.fileRequest.id,allow,scope});
 const last=t=>t.results.at(-1).outcome;
+test('task upload grant covers later files in the same session, but revocation pauses future uploads',async()=>{
+ const f=fixture([upload(),upload(['file_b']),upload(['file_b'])]),t=await paused(f);
+ await f.runtime.fileApproval(1,decision(t,true,'task'));await f.runtime.tick(1);
+ assert.equal(f.executed.length,1);assert.equal((await f.runtime.get(1)).fileApproval.scope,'task');
+ const meta={...META,id:'file_b',name:'later.txt'},read=f.files.read;
+ f.files.claim=async ids=>ids.map(()=>meta);
+ f.files.read=async(id,taskId)=>id==='file_b'?{...meta,data:SECRET}:read(id,taskId);
+ await f.runtime.submit(1,'Upload the new file too',{files:['file_b']});await f.runtime.tick(1);
+ assert.equal(f.executed.length,2);assert.deepEqual(f.executed[1].pending.plan.value,['file_b']);
+ assert.equal((await f.runtime.get(1)).fileRequest,null);
+ await f.runtime.revokeFileApproval(1,{taskId:t.taskId});
+ const revoked=await f.runtime.get(1);assert.equal(revoked.fileApproval,null);assert.equal(revoked.status,'paused');
+ await f.runtime.resume(1);await f.runtime.tick(1);
+ assert.equal((await f.runtime.get(1)).reason,'file_approval');assert.equal(f.executed.length,2);
+});
+
+test('task upload grant never carries across sites or tabs, and finish removes it',async()=>{
+ for(const change of ['origin','tab','finish']){
+  const f=fixture([upload(),upload()]),t=await paused(f);
+  await f.runtime.fileApproval(1,decision(t,true,'task'));await f.runtime.tick(1);
+  if(change==='finish'){await f.runtime.finish(1);assert.equal((await f.runtime.get(1)).fileApproval,null);continue;}
+  if(change==='origin'){f.page.url='https://b.test/upload';f.page.documentId='d2';}
+  else{const current=await f.store.get(1);current.fileApproval.tabId=2;await f.store.set(1,current);}
+  await f.runtime.tick(1);if(change==='origin')await f.runtime.tick(1);
+  assert.equal((await f.runtime.get(1)).reason,'file_approval');assert.equal(f.executed.length,1);
+ }
+});
+
+test('revoking a task upload grant invalidates approved actions and late file reads',async()=>{
+ for(const loading of [false,true]){
+  const f=fixture(),t=await paused(f);await f.runtime.fileApproval(1,decision(t,true,'task'));
+  let ticking,release;
+  if(loading){const read=f.files.read;let entered;const started=new Promise(r=>entered=r),blocked=new Promise(r=>release=r);f.files.read=async(...args)=>{const file=await read(...args);entered();await blocked;return file;};ticking=f.runtime.tick(1);await started;}
+  await f.runtime.revokeFileApproval(1,{taskId:t.taskId});if(release)release();if(ticking)await ticking;
+  await f.runtime.tick(1);assert.equal(f.executed.length,0);assert.equal((await f.runtime.get(1)).fileApproval,null);
+ }
+});
 function privateOnly(f,t){for(const value of [t,f.writes,f.models])assert.ok(!JSON.stringify(value).includes(SECRET),'raw bytes must stay out of task storage and model context');}
 
 test('submit claims metadata; upload waits without reading bytes or dispatching until a single approval',async()=>{
@@ -48,9 +85,9 @@ test('submit claims metadata; upload waits without reading bytes or dispatching 
   await f.runtime.tick(1);assert.equal((await f.runtime.get(1)).reason,'file_approval');assert.equal(f.executed.length,1);privateOnly(f,await f.runtime.get(1));
 });
 
-test('deny reports not_sent and no bytes are read; malformed, stale and task-scoped decisions fail closed',async()=>{
+test('deny reports not_sent and no bytes are read; malformed and stale decisions fail closed',async()=>{
   const f=fixture(),t=await paused(f);
-  for(const patch of [{scope:'task'},{taskId:'other'},{requestId:'other'},{allow:'yes'}])await assert.rejects(()=>f.runtime.fileApproval(1,{...decision(t),...patch}));
+  for(const patch of [{scope:'always'},{taskId:'other'},{requestId:'other'},{allow:'yes'}])await assert.rejects(()=>f.runtime.fileApproval(1,{...decision(t),...patch}));
   assert.equal((await f.runtime.get(1)).fileRequest.id,t.fileRequest.id);
   await f.runtime.fileApproval(1,decision(t,false));const denied=await f.runtime.get(1);
   assert.equal(last(denied).code,'FILE_UPLOAD_DENIED');assert.equal(last(denied).dispatch,'not_sent');

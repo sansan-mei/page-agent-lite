@@ -20,7 +20,7 @@
 | read_references | value=2–8 个 `{action:site_memory/global_memory/skill_read, id}`（也接受 *_read），不重复，无 id/expected | runtime | 只读批量参考资料；沿用单条读取与来源分区，逐项返回错误，停止或代次变化不再读后续项 |
 | click_point | value=`{x,y}`（最新视口截图像素），可选 expected；只对能看图的模型提供 | browser | 按截图坐标真实点击一次，见 [坐标点击](#坐标点击) |
 | click | id，可选 `trusted` | content | 滚入视野、命中检查、pointer/mouse/focus 序列后一次 click；到不了或 `trusted:true` 时用[真实输入](#真实输入) |
-| upload_file | 当前快照文件输入框 id、value=[本任务文件 ID] | content | 逐次侧栏批准，见 [受控文件上传](#受控文件上传) |
+| upload_file | 当前快照文件输入框 id、value=[本任务文件 ID] | content | 侧栏批准（一次或本任务会话），见 [受控文件上传](#受控文件上传) |
 | fill | id、字符串 value | content | input / textarea / 简单 contenteditable |
 | check | id、布尔 value | content | 原生 radio / checkbox |
 | select | id、字符串 value | content | 存在且未禁用的 option |
@@ -105,7 +105,7 @@ observe 的 value：
 
 - 快照提供 `accept`、`multiple` 和已选文件的名称、类型、大小，不暴露本机路径或内容。执行前核对文件 ID、载荷顺序、大小、编码、目标 `accept` 和 `multiple`。
 - 隐藏文件框须有同文档唯一可见关联 label，或紧邻包装区域中唯一文件框与唯一可见上传按钮（包装可为无布局框的自定义元素或 `display:contents`，按钮本身须可见且有尺寸）；关联歧义、无可见关联、目录选择均不支持。单层同源 iframe 使用框架自身窗口执行；跨源 iframe 即使已授权读取也不支持上传。
-- 后台仅在[逐次批准](agent-runtime.md#文件上传批准)后读取文件字节并交给内容脚本。用目标窗口的 `File` / `DataTransfer` 构造 FileList，经 `HTMLInputElement.files` 原生 setter 赋值，依次派发合成 `input` / `change`；每步检查目标仍有效，变化即停止后续事件。
+- 后台仅在[侧栏批准](agent-runtime.md#文件上传批准)后读取文件字节并交给内容脚本。用目标窗口的 `File` / `DataTransfer` 构造 FileList，经 `HTMLInputElement.files` 原生 setter 赋值，依次派发合成 `input` / `change`；每步检查目标仍有效，变化即停止后续事件。
 - 赋值可能触发网站立即传输文件；工具回执不代表表单提交或网站接收成功。提交仍用普通 click，须另核对网站确认。只接受真实用户事件的网站可能需手动上传。
 - 不增加浏览器权限、依赖、原生助手或 CDP 方法。实际验证范围见[测试](testing.md#尚未验证)。
 

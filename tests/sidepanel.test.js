@@ -509,7 +509,7 @@ test('real-input approval card says what and where, hides resume, sends the deci
  assert.ok(order.indexOf('input-grant')<order.indexOf('timeline'),'input-grant is above the timeline');
 });
 
-test('upload approval displays destination and names as text and sends only once decisions',async()=>{
+test('upload approval displays destination and names as text and sends once decisions',async()=>{
  const task={taskId:'upload',goal:'Upload',steps:0,prefs:{maxSteps:100},status:'paused',reason:'file_approval',events:[],files:[{id:'file_a',name:'<img>.txt',type:'text/plain',size:1}],fileRequest:{id:'request1',url:'https://example.test/upload',origin:'https://example.test',label:'Document',files:[{id:'file_a',name:'<img>.txt'}]}};
  const f=await fixture(true,m=>m.type==='task:get'?{ok:true,value:task}:['task:file-approval','task:file-remove'].includes(m.type)?{ok:true,value:{...task,fileRequest:null}}:undefined);
  assert.equal(f.document.getElementById('file-approval').hidden,false);
@@ -523,6 +523,17 @@ test('upload approval displays destination and names as text and sends only once
  assert.equal(f.document.getElementById('file-approval').hidden,true);
  f.document.querySelector('#task-files button').click();await flush();
  const removal=f.calls.find(c=>c[1]?.type==='task:file-remove')[1];assert.equal(removal.id,'file_a');assert.equal(removal.taskId,'upload');
+});
+
+test('upload task-session approval and its revoke control send trusted commands',async()=>{
+ const task={taskId:'upload',origin:'https://example.test',goal:'Upload',steps:0,prefs:{maxSteps:100},status:'paused',events:[],fileRequest:{id:'request1',url:'https://example.test/upload',files:[{name:'a.txt'}]}};
+ const granted={...task,status:'running',fileRequest:null,fileApproval:{scope:'task',origin:task.origin,tabId:1}};
+ const f=await fixture(true,m=>m.type==='task:get'?{ok:true,value:task}:m.type==='task:file-approval'?{ok:true,value:granted}:m.type==='task:file-revoke'?{ok:true,value:{...granted,fileApproval:null,status:'paused'}}:undefined);
+ f.document.getElementById('file-approve-task').click();await flush();
+ const approval=f.calls.find(c=>c[1]?.type==='task:file-approval')[1];assert.equal(approval.scope,'task');assert.equal(approval.allow,true);
+ assert.equal(f.document.getElementById('file-grant').hidden,false);assert.match(f.document.getElementById('file-grant-text').textContent,/example.test/);
+ f.document.getElementById('file-revoke').click();await flush();
+ assert.equal(f.calls.find(c=>c[1]?.type==='task:file-revoke')[1].taskId,'upload');assert.equal(f.document.getElementById('file-grant').hidden,true);
 });
 
 test('rejecting a file request uses once scope and failed removal keeps metadata visible',async()=>{

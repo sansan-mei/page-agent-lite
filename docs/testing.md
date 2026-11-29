@@ -48,7 +48,7 @@ git diff --check
 
 附件输入：`tests/attachment-consent.test.js` 覆盖批准前不请求模型、一次/任务/拒绝、撤销、目标变化、停止/接管、后台恢复与迟到准备；`tests/text-input.test.js` 覆盖格式、编码、限额、任务文件方式原子切换、纯文本内容块、仅信息不发正文与 token 预算；`tests/pdf-input.test.js` 覆盖任务归属、原件标记、请求格式、拒绝不降级、停止/迟到读取与删除；浏览器专项在 `scripts/pdf-input-smoke.cjs` 用真实 MV3 和本机模型 stub 核对授权卡拒绝后的仅信息、一次/任务允许后的 PDF 与 JSON/MD/TXT 内容、撤销后重问、表单填写及网页上传仍需批准。
 
-上传专项 Node 用例：`tests/upload-files.test.js` 检查暂存校验、限额与任务归属；`tests/file-upload-runtime.test.js` 检查批准前不读字节、仅单次批准、拒绝/过期/外任务文件、停止/接管/导航/补充指令/撤销、迟到读取不派发、worker 恢复不重放与跨来源重新批准。实际执行结果另行报告。
+上传专项 Node 用例：`tests/upload-files.test.js` 检查暂存校验、限额与任务归属；`tests/file-upload-runtime.test.js` 检查批准前不读字节、一次/任务会话批准（含后续文件）、撤销、拒绝/过期/外任务文件、停止/接管/导航/补充指令/撤销、迟到读取不派发、worker 恢复不重放与跨来源重新批准。实际执行结果另行报告。
 
 ## CI
 

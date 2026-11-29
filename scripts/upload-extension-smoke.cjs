@@ -21,7 +21,7 @@ async function poll(fn,label,ms=20000){const until=Date.now()+ms;while(Date.now(
    if(req.method==='POST'&&req.url==='/upload'){
     requests++;const parts=[];for await(const chunk of req)parts.push(chunk);const raw=Buffer.concat(parts);
     const form=await new Response(raw,{headers:{'Content-Type':req.headers['content-type']}}).formData(),file=form.get('fixture');
-    assert.equal(file.name,'fixture.bin');assert.equal(file.type,'application/octet-stream');const bytes=Buffer.from(await file.arrayBuffer());assert.deepEqual(bytes,fixture);
+    assert.ok(['fixture.bin','later.bin'].includes(file.name));assert.equal(file.type,'application/octet-stream');const bytes=Buffer.from(await file.arrayBuffer());assert.deepEqual(bytes,file.name==='later.bin'?Buffer.from('new'):fixture);
     received.push({size:bytes.length,sha256:hash(bytes)});res.end('ok');return;
    }
    if(req.method==='POST'&&req.url==='/v1/chat/completions'){
@@ -31,8 +31,8 @@ async function poll(fn,label,ms=20000){const until=Date.now()+ms;while(Date.now(
     let plan={action:'pause',reply:'Fixture finished',pauseReason:'user'};
     if(task?.page&&task.files?.length){
      modelPayloads.push(task);assert.ok(!input.includes(fixture.subarray(0,4096).toString('base64')),'model never sees binary bytes');
-     const target=task.page.elements.find(e=>e.type==='file');
-     if(!task.results?.some(r=>r.action==='upload_file'&&(r.outcome?.dispatch==='sent'||!permitRetry)))plan={action:'upload_file',id:target.id,value:[task.files[0].id],reply:'Upload fixture binary'};
+     const target=task.page.elements.find(e=>e.type==='file'),file=task.files.at(-1);
+     if(!target.files?.some(selected=>selected.name===file.name)&&(permitRetry||!task.results?.some(r=>r.action==='upload_file')))plan={action:'upload_file',id:target.id,value:[file.id],reply:'Upload fixture binary'};
     }
     const {action,...args}=plan;
     const message=body.tools?{role:'assistant',content:null,tool_calls:[{id:'call_upload',type:'function',function:{name:action,arguments:JSON.stringify(args)}}]}:{role:'assistant',content:JSON.stringify(plan)};
@@ -91,11 +91,23 @@ async function poll(fn,label,ms=20000){const until=Date.now()+ms;while(Date.now(
   assert.equal(requests,0);assert.equal(await page.locator('input').evaluate(n=>n.files.length),0);
   permitRetry=true;await poll(()=>panel.locator('#start').isEnabled(),'composer ready');await panel.locator('#instruction').fill('Try uploading the attached fixture again');await panel.locator('#start').click();
   await panel.locator('#file-approval').waitFor({state:'visible',timeout:20000});assert.equal(requests,0);
-  await panel.locator('#file-approve').click();await poll(()=>received.length===1,'multipart upload received');
+  await panel.locator('#file-approve-task').click();await poll(()=>received.length===1,'multipart upload received');
   await poll(async()=> (await page.locator('#status').textContent())==='Upload received','server acknowledgement');
   await poll(async()=>{const t=(await command('task:get')).value;return t.status==='paused'&&t.reason==='model'&&t.results?.some(r=>r.action==='upload_file'&&r.outcome?.dispatch==='sent');},'stub pauses after successful upload');
   const checkpoints=await worker.evaluate(()=>uploadCheckpoints);assert.equal(checkpoints.length,1);assert.equal(checkpoints[0].phase,'executing');assert.equal(checkpoints[0].pending.fileApproved,true);assert.deepEqual(checkpoints[0].pending.plan.value,[held.files[0].id]);
   assert.ok(!JSON.stringify(checkpoints).includes(fixture.subarray(0,4096).toString('base64')));assert.deepEqual(await page.evaluate(()=>uploadEvents),['input','change']);assert.equal(requests,1);assert.ok(modelPayloads.length>=2);assert.equal(errors.length,0,errors.map(e=>e.message).join(';'));
-  console.log('MV3 upload smoke passed: picker, metadata-only model, approval before dispatch, rejection, retry approval, persisted executing checkpoint, one multipart POST, exact 2 MiB SHA-256 '+received[0].sha256+'.');
+  assert.equal(await panel.locator('#file-grant').isVisible(),true);
+  const laterPath=path.join(temp,'later.bin');await fs.writeFile(laterPath,Buffer.from('new'));
+  await panel.locator('#image-file').setInputFiles(laterPath);
+  await poll(async()=> (await panel.locator('#file-drafts').textContent()).includes('later.bin'),'later attachment ready');
+  await panel.locator('#instruction').fill('Upload the new attachment in this same task session');await panel.locator('#start').click();
+  await poll(()=>received.length===2,'later file uploads under existing session grant');
+  await poll(async()=>{const t=(await command('task:get')).value;return t.status==='paused'&&t.reason==='model';},'stub pauses after later file');
+  assert.equal(await panel.locator('#file-approval').isVisible(),false);assert.equal(requests,2);
+  assert.deepEqual(await page.evaluate(()=>uploadEvents),['input','change','input','change']);
+  await panel.locator('#file-revoke').click();
+  await poll(async()=>!(await command('task:get')).value.fileApproval,'session upload grant revoked');
+  assert.equal(await panel.locator('#file-grant').isVisible(),false);
+  console.log('MV3 upload smoke passed: picker, metadata-only model, approval before dispatch, rejection, task-session approval, later file without another prompt, revoke, persisted executing checkpoint, two multipart POSTs, exact 2 MiB SHA-256 '+received[0].sha256+'.');
  }finally{if(context)await context.close();await new Promise(resolve=>server.close(resolve));if(temp){assert.equal(path.dirname(path.resolve(temp)),path.resolve(os.tmpdir()));assert.ok(path.basename(temp).startsWith('page-agent-upload-'));await fs.rm(temp,{recursive:true,force:true});}}
 })().catch(error=>{console.error(error);process.exitCode=1;});

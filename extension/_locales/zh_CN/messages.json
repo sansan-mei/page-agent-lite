@@ -1037,8 +1037,11 @@
   "spFileApprovalTitle": {
     "message": "允许上传这些文件？"
   },
+  "spFileGrant": {
+    "message": "本任务会话已允许向 {1} 上传文件（含后续添加的文件）"
+  },
   "spFileApprovalText": {
-    "message": "选择文件仅授权助手使用该文件；允许后，文件内容将发送到以下网页。"
+    "message": "允许后，文件内容将发送到以下网页。「本任务内允许」覆盖本任务会话后续添加的文件，仅限同一标签页和网站，可随时撤销。"
   },
   "spFileRemove": {
     "message": "移除"

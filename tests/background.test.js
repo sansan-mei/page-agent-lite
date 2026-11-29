@@ -152,15 +152,19 @@ test('real-input approval messages reach the runtime only from the side panel wi
 
 test('file upload decisions and removal are restricted to the trusted sidepanel and validated before forwarding',async()=>{
  const forwarded=[];
- const f=await fixture([],{}, {async resolve(){return 7;},async fileApproval(id,p){forwarded.push(['approve',id,p]);return {};},async removeFile(id,p){forwarded.push(['remove',id,p]);return {};}});
+ const f=await fixture([],{}, {async resolve(){return 7;},async fileApproval(id,p){forwarded.push(['approve',id,p]);return {};},async revokeFileApproval(id,p){forwarded.push(['revoke',id,p]);return {};},async removeFile(id,p){forwarded.push(['remove',id,p]);return {};}});
  const approval={type:'task:file-approval',tabId:1,taskId:'t',requestId:'r',allow:true,scope:'once'};
  const removal={type:'task:file-remove',tabId:1,taskId:'t',id:'file_a'};
  for(const sender of [{...panel,id:'other'},{...panel,frameId:1},{...panel,url:'chrome-extension://test/options.html'},{id:'test',url:'https://a.test',frameId:0,tab:{id:1}}]){
   assert.equal((await f.send(approval,sender)).ok,false);assert.equal((await f.send(removal,sender)).ok,false);
  }
- for(const patch of [{scope:'task'},{allow:'yes'},{taskId:null},{requestId:null}])assert.equal((await f.send({...approval,...patch},panel)).ok,false);
+ for(const patch of [{scope:'always'},{scope:'task',allow:false},{allow:'yes'},{taskId:null},{requestId:null}])assert.equal((await f.send({...approval,...patch},panel)).ok,false);
  for(const patch of [{id:null},{taskId:null}])assert.equal((await f.send({...removal,...patch},panel)).ok,false);
  assert.equal(forwarded.length,0);
  assert.equal((await f.send(approval,panel)).ok,true);assert.equal((await f.send(removal,panel)).ok,true);
  assert.deepEqual(JSON.parse(JSON.stringify(forwarded)),[['approve',7,{taskId:'t',requestId:'r',allow:true,scope:'once'}],['remove',7,{taskId:'t',id:'file_a'}]]);
+ assert.equal((await f.send({...approval,scope:'task'},panel)).ok,true);assert.equal(forwarded.at(-1)[2].scope,'task');
+ const revoke={type:'task:file-revoke',tabId:1,taskId:'t'};
+ assert.equal((await f.send(revoke,{id:'test',url:'https://a.test',frameId:0,tab:{id:1}})).ok,false);
+ assert.equal((await f.send(revoke,panel)).ok,true);assert.deepEqual(JSON.parse(JSON.stringify(forwarded.at(-1))),['revoke',7,{taskId:'t'}]);
 });
