@@ -185,10 +185,20 @@
     $('empty-state').hidden=!fresh;$('task').hidden=fresh;$('timeline').hidden=historyOpen?!historyTask:fresh;$('run-details').hidden=historyOpen?!historyTask:!task;
     $('goal').textContent=task?.goal||'';
     $('goal').title=task?.goal||'';
-    // Attached images: count plus recognition text (shown as text only, never as HTML).
+    // Load local thumbnails only; late reads must not populate another task or history view.
     const attached=task?.attachments||[];
     $('task-images').hidden=!attached.length;$('task-images-count').textContent=attached.length?t('spImagesCount',attached.length):'';
     $('task-images-text').replaceChildren(...attached.filter(a=>typeof a.text==='string'&&a.text).map(a=>{const p=document.createElement('p');p.textContent=t('spImageRecognized',a.text);return p;}));
+    const preview=$('task-images-preview'),previewKey=JSON.stringify([task?.taskId,historyOpen,attached.map(a=>a.id)]);
+    if(preview.dataset.key!==previewKey){
+      preview.dataset.key=previewKey;preview.replaceChildren();
+      if(!historyOpen&&attached.length)void Promise.resolve().then(()=>PageAgentAttachments.store().get(attached.map(a=>a.id))).then(rows=>{
+        if(preview.dataset.key!==previewKey)return;
+        preview.replaceChildren(...rows.filter(row=>/^data:image\/(png|jpeg|webp);base64,/.test(row.data)).map((row,i)=>{
+          const img=document.createElement('img');img.src=row.data;img.alt=t('spImageAlt',i+1);return img;
+        }));
+      }).catch(()=>{});
+    }
     const usage=task?.contextUsage;
     $('context-usage').textContent=usage?t('spContextUsage',usage.promptTokens,usage.cachedTokens??t('spNotReported')):(task?.contextPressure?t('spContextEstimate',task.contextPressure.tokens):'');
     $('context-panel').hidden=!task?.contextSummary;

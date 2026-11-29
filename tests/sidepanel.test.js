@@ -552,3 +552,16 @@ test('attachment content approval uses one card, names the destination and separ
  assert.equal(f.document.getElementById('send-file-contents'),null);assert.equal(f.document.getElementById('attachment-approval').hidden,false);assert.equal(f.document.getElementById('resume').hidden,true);assert.match(f.document.getElementById('attachment-destination').textContent,/api.test/);assert.match(f.document.getElementById('attachment-names').textContent,/a.pdf/);
  for(const [id,allow,scope] of [['attachment-approve',true,'once'],['attachment-approve-task',true,'task'],['attachment-reject',false,'once']]){f.document.getElementById(id).click();await flush();const m=f.calls.filter(c=>c[1]?.type==='task:attachment-approval').at(-1)[1];assert.equal(m.allow,allow);assert.equal(m.scope,scope);assert.equal(m.requestId,'req');}
 });
+
+
+test('sent image thumbnails are visible without expanding a disclosure',async()=>{
+ let resolveImages;
+ const task={taskId:'images',goal:'Upload',status:'paused',steps:0,prefs:{maxSteps:100},events:[],attachments:[{id:'img_12345678'}]};
+ let current=task;
+ const extra={PageAgentAttachments:{store:()=>({get:()=>new Promise(resolve=>{resolveImages=resolve;})})}};
+ const f=await fixture(true,m=>m.type==='task:get'?{ok:true,value:current}:undefined,false,async()=>false,extra);
+ resolveImages([{id:'img_12345678',data:'data:image/jpeg;base64,QQ=='}]);await flush();
+ assert.equal(f.document.getElementById('task-images').hidden,false);
+ assert.equal(f.document.querySelector('#task-images-preview img').src,'data:image/jpeg;base64,QQ==');
+
+});

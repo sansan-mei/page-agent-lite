@@ -935,7 +935,7 @@
             if(target?.tag!=='input'||target.type!=='file')throw new Error('upload_file 需要当前快照的 input[type=file] 目标；上传按钮不能代替文件输入框，请重新观察');
           }
         }catch(error){throw invalidPlan(error,planText);}
-        if(task.origin==='browser'&&!['navigate','tab_switch','done','pause','conversation_list','conversation_read'].includes(plan.action)){await pause(task,'请提供要打开的网站；当前标签页不支持网页操作','access');return;}
+        if(task.origin==='browser'&&!['navigate','tab_open','tab_switch','done','pause','conversation_list','conversation_read'].includes(plan.action)){await pause(task,'请提供要打开的网站；当前标签页不支持网页操作','access');return;}
         if(plan.subgoals!==undefined){
           const updates=plan.subgoals.map(g=>{
             const checks=g.checks?bindPlan(g.checks,snap):[],verification=checks.length?G.evaluate(checks,snap):null;

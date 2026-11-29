@@ -131,3 +131,6 @@ button { font-size: 12px; padding: 6px 10px; font-weight: 500; }
 .composer-actions { flex-wrap: wrap; }
 
 #attachment-names, #file-request-names { padding-left: 20px; overflow-wrap: anywhere; }
+
+#task-images-preview { display: flex; flex-wrap: wrap; gap: 6px; }
+#task-images-preview img { width: 80px; height: 80px; object-fit: contain; border-radius: 8px; }

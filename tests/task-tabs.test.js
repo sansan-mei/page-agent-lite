@@ -279,3 +279,12 @@ test('tab_close of a member whose url is not committed yet neither drops it from
  await f.runtime.tick(1);const task=await f.store.get(1);
  assert.deepEqual(f.closed,[]);assert.deepEqual(task.members.map(m=>m.tabRef),['tab0','tab1']);assert.notEqual(task.status,'failed');
 });
+
+test('internal blank page can open a task tab without DOM access',async()=>{
+ const f=fixture({tabs:{1:{id:1,url:'about:blank',title:'Blank',windowId:1}},plans:[{reply:'Open service',action:'tab_open',value:'https://c.test/'}]});
+ await f.runtime.start(1,'Open service');await f.runtime.tick(1);
+ assert.deepEqual(f.observed,[]);
+ assert.deepEqual(f.opened,[['https://c.test/',1]]);
+ await f.runtime.tick(50);
+ assert.equal((await f.store.get(50)).origin,'https://c.test');
+});
