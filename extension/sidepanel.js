@@ -70,6 +70,8 @@
   function render(view=task){
     const current=view;
     view=historyOpen&&historyTask?historyTask:view;
+    // An ended task belongs to history; the new-chat surface has no previous task content.
+    if(!historyOpen&&view?.status==='ended')view=null;
     renderView(view,current);resizeInstruction();
   }
   function renderView(task,current){

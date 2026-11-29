@@ -130,7 +130,7 @@ test('sidepanel all-site grant requests both schemes from gesture then connects 
 
 
 test('header history is read-only and new dialogue resets the view while retaining ended records',async()=>{
- const task={origin:'https://example.test',taskId:'dialogue',goal:'Current goal',status:'running',steps:2,prefs:{maxSteps:50},events:[{time:1,text:'Recent reply'}]};
+ const task={origin:'https://example.test',taskId:'dialogue',goal:'Current goal',files:[{id:'file_a',name:'all_douyin.json',type:'application/json',size:53447}],notice:'Send the uploaded file',status:'running',steps:2,prefs:{maxSteps:50},events:[{time:1,text:'Recent reply'}]};
  const f=await fixture(true,m=>m.type==='task:get'?{ok:true,value:task}:m.type==='task:finish'?{ok:true,value:{...task,status:'ended'}}:m.type==='task:history'?{ok:true,value:[task]}:m.type==='task:history-get'?{ok:true,value:task}:undefined),d=f.document;
  assert.deepEqual([...d.querySelectorAll('.app-header button')].map(el=>el.id),['use-current','history','finish','settings']);
  assert.equal(d.querySelector('.app-header img'),null);assert.equal(d.getElementById('task-menu'),null);
@@ -145,6 +145,8 @@ test('header history is read-only and new dialogue resets the view while retaini
  d.getElementById('history-back').click();assert.equal(d.getElementById('conversation').hidden,false);
  d.getElementById('instruction').value='Old draft';d.getElementById('finish').click();await flush();assert.equal(f.calls[0][1].type,'task:finish');assert.equal(d.getElementById('finish').disabled,true);
  assert.equal(d.getElementById('empty-state').hidden,false);assert.equal(d.getElementById('timeline').hidden,true);assert.equal(d.getElementById('instruction').value,'');
+ assert.equal(d.getElementById('task-files').hidden,true);assert.equal(d.getElementById('task-files').children.length,0);
+ assert.equal(d.getElementById('important-notice').hidden,true);assert.equal(d.getElementById('important-notice').textContent,'');
  d.getElementById('history').click();await flush();d.querySelector('.conversation-item').click();await flush();assert.equal(d.getElementById('history-goal').textContent,'Current goal');
  assert.equal(d.getElementById('grant-all').disabled,false);
 });
