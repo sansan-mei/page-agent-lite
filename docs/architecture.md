@@ -48,7 +48,7 @@ background.js ── runtime.js ── prompts.js ── backend.js ── 模�
 
 ## 消息入口
 
-- 侧栏 → 后台：`task:submit`、`task:resume`、`task:stop`、`task:finish`、`task:clear`、`task:takeover`、`task:choose`、`task:approve`（旧确认兼容）、`task:get`、`task:connect`、`task:history`、`task:history-get`、`task:history-delete`、`task:diagnostics`、`task:scope-change`、`task:members`、`task:member-change`、`task:sensitive-access`、`task:script-approval`、`task:script-revoke`、`task:input-approval`、`task:input-revoke`、`task:file-approval`、`task:file-remove`。
+- 侧栏 → 后台：`task:submit`、`task:resume`、`task:stop`、`task:finish`、`task:clear`、`task:takeover`、`task:choose`、`task:approve`（旧确认兼容）、`task:get`、`task:connect`、`task:history`、`task:history-get`、`task:history-delete`、`task:diagnostics`、`task:scope-change`、`task:members`、`task:member-change`、`task:sensitive-access`、`task:script-approval`、`task:script-revoke`、`task:input-approval`、`task:input-revoke`、`task:file-approval`、`task:file-remove`、`task:attachment-approval`、`task:attachment-revoke`。
 - 设置页 → 后台：`task:site-memory`、`task:site-memory-change`、`task:global-memory`、`task:global-memory-change`、`task:skills`、`task:skill-change`（只接受 delete/clear；后两者不带 tabId）。
 - 后台 → 内容脚本：`agent:observe`、`agent:execute`、`agent:verify`、`agent:prepare-navigation`、`agent:document`（只读文档 ID 探测）、`agent:frame-guard`（框架可见与遮挡检查）、`agent:consume`（消费顶层快照）、`agent:clear-pointer`。
 

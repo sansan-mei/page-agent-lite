@@ -1055,7 +1055,13 @@
   "spFileFailed": {
     "message": "Could not save or remove the file. Check its name and the 3 MiB session limit."
   },
-  "spPdfToModel": {
-    "message": "PDF sent to your model each turn; Send confirms consent"
+  "spAttachmentTitle": {
+    "message": "Allow the model to read attachments?"
+  },
+  "spAttachmentText": {
+    "message": "PDFs or text contents will be sent to the model service below. Deny sends file info only. This does not authorize website uploads."
+  },
+  "spAttachmentGrant": {
+    "message": "This task may send these attachment contents to the model"
   }
 }

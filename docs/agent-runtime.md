@@ -119,6 +119,10 @@ pending 是执行所需的完整待执行记录（真实输入的带 `inputKind`
 - 授权清除：侧栏「撤销」、结束任务、清空、新建任务、切换来源（`switchOrigin` 重建记录）、切换执行标签（`switchTab` 置空）；脚本另在 `userScripts` 权限移除时，真实输入另在开关关闭时（设置变更 → `reviewApprovals`，以及每轮检测到关闭时）。停止、接管、补充指令不清除。撤销不影响已写入 pending 的这一次执行。开关关闭时即使已批准也不 attach（`REAL_INPUT_DISABLED`）。
 - 作废：停止、接管、补充指令、结束、导航（暂停中导航记 `script_stale` / `input_stale`）、页面加载、执行标签关闭都会丢弃待批准请求或未派发的已批准动作，结果记作废 code（not_sent）。
 
+## 模型附件读取批准
+
+执行模型请求前，`fileModelTarget` 提供配置中不含密钥的接收目标及身份指纹，`prepareAttachments` 为支持的文件等待 `attachmentRequest`。可信侧栏通过 `task:attachment-approval` 选择 once / task / 拒绝；批准后才准备内容，拒绝则保留元数据。`task:attachment-revoke` 取消在途模型请求、轮换代次、暂停并清除待批准动作；不重放不确定操作。授权与失效规则见[上下文](context-and-skills.md#上传文件上下文)。
+
 ## 文件上传批准
 
 `upload_file` 校验文件属于本任务且目标不在跨源框架后，暂停为 `file_approval`，保存 `fileRequest`。只有可信侧栏的 `task:file-approval` 能按 requestId 批准或拒绝；侧栏显示文件名、接收网址与目标标签。仅允许一次，不接受任务级或「始终允许」，其他脚本/调试授权不替代上传批准。

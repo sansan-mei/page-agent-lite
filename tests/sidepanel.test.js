@@ -532,3 +532,10 @@ test('rejecting a file request uses once scope and failed removal keeps metadata
  const message=f.calls.find(c=>c[1]?.type==='task:file-approval')[1];assert.equal(message.allow,false);assert.equal(message.scope,'once');assert.equal(message.requestId,'request1');
  f.document.querySelector('#task-files button').click();await flush();assert.match(f.document.getElementById('task-files').textContent,/a.txt/);assert.match(f.document.getElementById('status').textContent,/File removal failed/);
 });
+
+test('attachment content approval uses one card, names the destination and separates once/task/deny',async()=>{
+ const task={taskId:'files',goal:'Read',status:'paused',reason:'attachment_approval',steps:0,prefs:{maxSteps:100},events:[],attachmentRequest:{id:'req',endpoint:'https://api.test/v1',model:'test',files:[{name:'a.pdf'},{name:'b.json'}]}};
+ const f=await fixture(true,m=>['task:get','task:attachment-approval'].includes(m.type)?{ok:true,value:task}:undefined);
+ assert.equal(f.document.getElementById('send-file-contents'),null);assert.equal(f.document.getElementById('attachment-approval').hidden,false);assert.equal(f.document.getElementById('resume').hidden,true);assert.match(f.document.getElementById('attachment-destination').textContent,/api.test/);assert.match(f.document.getElementById('attachment-names').textContent,/a.pdf/);
+ for(const [id,allow,scope] of [['attachment-approve',true,'once'],['attachment-approve-task',true,'task'],['attachment-reject',false,'once']]){f.document.getElementById(id).click();await flush();const m=f.calls.filter(c=>c[1]?.type==='task:attachment-approval').at(-1)[1];assert.equal(m.allow,allow);assert.equal(m.scope,scope);assert.equal(m.requestId,'req');}
+});

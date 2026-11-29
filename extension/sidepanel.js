@@ -99,6 +99,13 @@
     $('sensitive-confirmation').hidden=!sensitiveRequest;
     $('sensitive-reason').textContent=sensitiveRequest?.text||'';
     $('sensitive-allow').disabled=busy||!sensitiveRequest;$('sensitive-deny').disabled=busy||!sensitiveRequest;
+    const attachmentRequest=!historyOpen?current?.attachmentRequest:null;
+    $('attachment-approval').hidden=!attachmentRequest;
+    $('attachment-destination').textContent=attachmentRequest?[attachmentRequest.endpoint,attachmentRequest.model].join(' · '):'';
+    $('attachment-names').replaceChildren(...(attachmentRequest?.files||[]).map(f=>{const li=document.createElement('li');li.textContent=f.name;return li;}));
+    for(const id of ['attachment-approve','attachment-approve-task','attachment-reject'])$(id).disabled=busy||!attachmentRequest;
+    const attachmentGrant=!historyOpen&&current?.attachmentApproval?.scope==='task'&&current.status!=='ended'?current.attachmentApproval:null;
+    $('attachment-grant').hidden=!attachmentGrant;$('attachment-grant-text').textContent=attachmentGrant?t('spAttachmentGrant'):'';$('attachment-revoke').disabled=busy||!attachmentGrant;
     const fileRequest=!historyOpen?current?.fileRequest:null;
     $('file-approval').hidden=!fileRequest;
     $('file-destination').textContent=fileRequest?.url||'';
@@ -295,14 +302,14 @@
     $('takeover').disabled=busy;
     $('resume').textContent=task?.reason==='user_takeover'?t('spTakeoverDone'):t('spResume');
     $('stop').hidden=!task||!['running','waiting_page','waiting_confirmation'].includes(task.status);
-    $('resume').hidden=!!current?.fileRequest||!task||['running','waiting_page','ended'].includes(task.status)||task.reason==='script_approval'&&!!task.scriptRequest||task.reason==='real_input_approval'&&!!task.inputRequest;
+    $('resume').hidden=!!current?.attachmentRequest||!!current?.fileRequest||!task||['running','waiting_page','ended'].includes(task.status)||task.reason==='script_approval'&&!!task.scriptRequest||task.reason==='real_input_approval'&&!!task.inputRequest;
     $('stop').disabled=!task||!['running','waiting_page','waiting_confirmation'].includes(task.status);
     $('resume').disabled=busy||!task||['running','waiting_page','ended'].includes(task.status);
     $('finish').disabled=busy||!current||current.status==='ended';
     $('clear').hidden=historyOpen&&(!historyTask||historyTask.taskId!==current?.taskId||historyTask.origin!==current?.origin);
     $('clear').disabled=busy||!current;$('approve').disabled=busy||!pending;
     // A decision card can appear while the conversation is scrolled elsewhere; bring each new one into view once.
-    const prompt=[['file-approval',fileRequest?.id],['frame-access',frameAccess?current.frameAccessRequest.url:null],['tab-access',tabRequest?.id],['script-approval',scriptRequest?.id],['input-approval',inputRequest?.id],['sensitive-confirmation',sensitiveRequest?.id],['choice-form',question?.id],['confirmation',task?.status==='waiting_confirmation'?pending?.operationId||'confirm':null],['browser-target',$('browser-target').hidden?null:current?.browserTarget]].find(([,key])=>key);
+    const prompt=[['attachment-approval',attachmentRequest?.id],['file-approval',fileRequest?.id],['frame-access',frameAccess?current.frameAccessRequest.url:null],['tab-access',tabRequest?.id],['script-approval',scriptRequest?.id],['input-approval',inputRequest?.id],['sensitive-confirmation',sensitiveRequest?.id],['choice-form',question?.id],['confirmation',task?.status==='waiting_confirmation'?pending?.operationId||'confirm':null],['browser-target',$('browser-target').hidden?null:current?.browserTarget]].find(([,key])=>key);
     const promptKey=prompt?prompt[0]+':'+prompt[1]:'';
     if(promptKey!==shownPrompt){shownPrompt=promptKey;if(prompt)$(prompt[0]).scrollIntoView?.({block:'end'});}
   }
@@ -344,6 +351,8 @@
     catch(e){$('status').textContent=e.message;}
     finally{busy=false;render();if(refreshAfterAction&&!scopePending){refreshAfterAction=false;void refreshTask();}}
   }
+  for(const [id,allow,scope] of [['attachment-approve',true,'once'],['attachment-approve-task',true,'task'],['attachment-reject',false,'once']])$(id).addEventListener('click',()=>{if(task?.attachmentRequest)void action('task:attachment-approval',{taskId:task.taskId,requestId:task.attachmentRequest.id,allow,scope});});
+  $('attachment-revoke').addEventListener('click',()=>{if(task?.attachmentApproval)void action('task:attachment-revoke',{taskId:task.taskId});});
   for(const [id,allow,scope] of [['script-approve',true,'once'],['script-approve-task',true,'task'],['script-reject',false,'once']])$(id).addEventListener('click',()=>{if(task?.scriptRequest)void action('task:script-approval',{taskId:task.taskId,requestId:task.scriptRequest.id,allow,scope});});
   $('script-revoke').addEventListener('click',()=>{if(task?.scriptApproval)void action('task:script-revoke',{taskId:task.taskId});});
   for(const [id,allow,scope] of [['input-approve',true,'once'],['input-approve-task',true,'task'],['input-reject',false,'once']])$(id).addEventListener('click',()=>{if(task?.inputRequest)void action('task:input-approval',{taskId:task.taskId,requestId:task.inputRequest.id,allow,scope});});
@@ -417,7 +426,7 @@
     const box=$(id);box.hidden=!files.length;box.replaceChildren();
     for(const file of files){
       const li=document.createElement('li'),label=document.createElement('span'),button=document.createElement('button');
-      label.textContent=`${file.name} · ${file.type||t('spFileUnknownType')} · ${file.size} B`+(file.modelInput==='pdf'?' · '+t('spPdfToModel'):'');
+      label.textContent=`${file.name} · ${file.type||t('spFileUnknownType')} · ${file.size} B`;
       button.type='button';button.textContent=t('spFileRemove');button.setAttribute('aria-label',t('spFileRemove')+': '+file.name);button.disabled=busy||addingFiles||historyOpen||claimed&&task?.status==='ended';
       button.addEventListener('click',()=>{if(claimed){if(task)void action('task:file-remove',{taskId:task.taskId,id:file.id});}else void removeFileDraft(file.id);});
       li.append(label,button);box.append(li);
@@ -431,13 +440,13 @@
   }
   async function addFiles(files){
     if(!uploadStore||busy||addingFiles||!files.length)return;
-    addingFiles=true;render();
+    addingFiles=true;$('status').textContent='';render();
     try{
       for(const file of files){
         const attached=ongoingTask()?task.files||[]:[];
         if(fileDrafts.length+attached.length>=U.PER_TASK||file.size>U.MAX_BYTES||fileDrafts.concat(attached).reduce((n,f)=>n+f.size,0)+file.size>U.MAX_TOTAL_BYTES){$('status').textContent=t('spFileLimit');break;}
         const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.onabort=()=>reject(new Error('aborted'));reader.readAsDataURL(file);});
-        const item=await uploadStore.putDraft({id:'file_'+crypto.randomUUID().replace(/-/g,''),name:file.name,type:file.type,size:file.size,lastModified:file.lastModified,data,...(U.isPdf(file)?{modelInput:'pdf'}:{})});
+        const item=await uploadStore.putDraft({id:'file_'+crypto.randomUUID().replace(/-/g,''),name:file.name,type:file.type,size:file.size,lastModified:file.lastModified,data});
         fileDrafts.push(item);
       }
     }catch{$('status').textContent=t('spFileFailed');}finally{addingFiles=false;render();}

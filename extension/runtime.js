@@ -7,6 +7,7 @@
   const originOf=tab=>{const url=new URL(tab.url);return ['http:','https:'].includes(url.protocol)?url.origin:'browser';};
   const ACTIVE = new Set(['running', 'waiting_page']);
   const refOf=t=>(t.members||[]).find(member=>member.tabId===t.tabId)?.tabRef||'tab0';
+  const U = typeof module !== 'undefined' ? require('./upload-files.js') : root.PageAgentUploadFiles;
   const S = typeof module !== 'undefined' ? require('./script-tools.js') : root.PageAgentScriptTools;
   // Side-panel approvals share one state machine: a paused request the user decides (once / this task / deny) and an
   // optional task-scope grant bound to the executing tab and origin. script: run_script. input: every chrome.debugger use
@@ -30,6 +31,8 @@
   // Messages name scripts; an input request gets the same text with 真实输入 in place of 脚本.
   function discardApprovals(t,message,time=Date.now()){
     let dropped=false;
+    if(t.attachmentRequest){t.attachmentRequest=null;dropped=true;}
+    if(t.attachmentApproval?.scope==='once')t.attachmentApproval=null;
     for(const k of Object.values(APPROVALS)){
       const approved=t.phase==='approved'&&k.owns(t.pending),pending=t[k.request]?.pending||(approved?t.pending:null);
       if(!pending)continue;
@@ -45,7 +48,7 @@
     while (JSON.stringify(next).length > size) next.shift();
     return next;
   }
-  function createRuntime({store, tools, siteMemory=null, globalMemory=null, model, summarize, review=null, skills=null, identity=async()=>null, protocol=async()=>'json', scriptAccess=async()=>({permission:false,api:false,available:false}), images=null, files=null, preferences, schedule, cancelSchedule, uuid = () => crypto.randomUUID(), now = () => Date.now(), recognitionBackoff=1000}) {
+  function createRuntime({store, tools, siteMemory=null, globalMemory=null, model, summarize, review=null, skills=null, identity=async()=>null, protocol=async()=>'json', scriptAccess=async()=>({permission:false,api:false,available:false}), images=null, files=null, fileModelTarget=null, preferences, schedule, cancelSchedule, uuid = () => crypto.randomUUID(), now = () => Date.now(), recognitionBackoff=1000}) {
     let globalEpoch=0,globalEditing=false,globalEditQueue=Promise.resolve();
     const PLAN_RETRIES=2; // consecutive INVALID_PLAN results returned to the model before pausing
     const SITE_NOTES_INLINE_CHARS=2000;
@@ -262,7 +265,7 @@
       controllerForTab(tabId)?.abort();
       const saved=await serial(tabId,async()=>{
         const t=await store.get(tabId);
-        const held=t&&!ACTIVE.has(t.status)?Object.values(APPROVALS).find(k=>t[k.request]):null;
+        const held=t&&!ACTIVE.has(t.status)?(t.attachmentRequest?{stale:'attachment_stale'}:Object.values(APPROVALS).find(k=>t[k.request])):null;
         if(held){t.token=uuid();discardApprovals(t,'页面已变化，待批准的脚本已作废，未执行；点击继续重新观察',now());t.reason=held.stale;t.updatedAt=now();await store.set(tabId,t);return null;}
         if(!t||!ACTIVE.has(t.status))return null;
         controllerForTab(tabId)?.abort();t.token=uuid();t.nextObservation=null;discardApprovals(t,'页面已变化，已批准的脚本未执行；重新观察',now());
@@ -465,6 +468,37 @@
       if(ids.some(id=>(task.files||[]).some(f=>f.id===id)))throw new Error('文件已属于本任务，无需重复添加');
       task.files=(task.files||[]).concat(await files.claim(ids,task.taskId));
     }
+    const attachmentIds=t=>(t.files||[]).filter(f=>U.inputKind(f)).map(f=>f.id);
+    const sameAttachments=(a,ids,target)=>a?.identity===target.identity&&JSON.stringify(a.fileIds)===JSON.stringify(ids);
+    async function prepareAttachments(task,live){
+      if(!files||!fileModelTarget||!attachmentIds(task).length)return task;
+      const target=await fileModelTarget(),ids=attachmentIds(task),grant=task.attachmentApproval;
+      if(!await live())return null;
+      if(!sameAttachments(grant,ids,target)){
+        await update(task.tabId,task.token,t=>{t.status='paused';t.reason='attachment_approval';t.attachmentApproval=null;t.attachmentRequest={id:uuid(),...target,fileIds:ids,files:t.files.filter(f=>ids.includes(f.id)).map(({id,name,type,size})=>({id,name,type,size}))};event(t,'等待你允许模型读取附件内容；批准前只在本机保留文件');});return null;
+      }
+      const selected=await files.claim((task.files||[]).map(f=>f.id),task.taskId,grant.scope!=='denied');
+      if(!await live())return null;
+      return update(task.tabId,task.token,t=>{t.files=selected;});
+    }
+    async function attachmentApproval(tabId,{taskId,requestId,allow,scope='once'}){
+      if(typeof allow!=='boolean'||!['once','task'].includes(scope)||scope==='task'&&!allow)throw new Error('附件读取确认无效');
+      const saved=await serial(tabId,async()=>{
+        const t=await store.get(tabId),r=t?.attachmentRequest;
+        if(!r||t.taskId!==taskId||r.id!==requestId||t.status!=='paused'||t.reason!=='attachment_approval')throw new Error('附件读取确认已过期');
+        const target=await fileModelTarget(),ids=attachmentIds(t);
+        if(!sameAttachments(r,ids,target))throw new Error('模型服务或附件已变化，请停止后重新开始');
+        controllerForTab(tabId)?.abort();t.token=uuid();t.attachmentRequest=null;t.attachmentApproval={identity:r.identity,fileIds:ids,scope:allow?scope:'denied'};t.status='running';t.reason=null;t.phase='observe';
+        event(t,allow?'你已允许'+(scope==='task'?'本任务':'一次')+'向模型发送附件内容':'你拒绝了模型读取附件内容；仅发送文件信息');await store.set(tabId,t);return t;
+      });schedule(tabId);return saved;
+    }
+    async function revokeAttachmentApproval(tabId,{taskId}){
+      controllerForTab(tabId)?.abort();
+      return serial(tabId,async()=>{const t=await store.get(tabId);if(t?.taskId!==taskId||t.status==='ended')throw new Error('附件读取授权已过期');
+        discardApprovals(t,'附件读取授权已撤销，待批准的脚本已作废，未执行',now());
+        t.token=uuid();t.attachmentApproval=null;t.attachmentRequest=null;t.status='paused';t.reason='attachment_revoked';
+        if(t.phase!=='executing'&&!t.check){t.phase='observe';t.pending=null;}event(t,'已撤销附件读取授权；下次发送内容前重新确认');await store.set(tabId,t);return t;});
+    }
     async function submit(tabId,text,options={}){
       const limit=inputLimit(await preferences());
       if(typeof text!=='string'||!text.trim()||text.length>limit)throw new Error(`请输入不超过 ${limit} 字的指令`);
@@ -494,6 +528,7 @@
           const attached=await attach(task,options.attachments);
           await attachFiles(task,options.files);
           controllerForTab(tabId)?.abort();discardApprovals(task,'收到补充指令，待批准的脚本已作废，未执行',now());
+          if(task.attachmentApproval?.scope==='denied')task.attachmentApproval=null;
           task.token=uuid();task.nextObservation=null;task.check=null;task.waitDeadline=null;task.recoveryCount=0;task.completionChecks=null;task.completionEvidence=null;task.instructions=instructions;task.memoryReview={pending:true,instructionCount:instructions.length};task.reviewState=null;
           task.question=null;task.helpAttempts=0;task.tabHops=0;task.readsFrom=Date.now();task.verificationRecoveries=0;task.status='running';task.phase='observe';task.pending=null;task.reason=null;task.retries=0;task.prefs=prefs;
           if(wasCompleted)task.steps=0;
@@ -538,7 +573,7 @@
       await tools.clearPointer?.(tabId);await releaseInput(tabId);
       const saved=await serial(tabId,async()=>{
         const task=await store.get(tabId);if(!task)return null;
-        controllerForTab(tabId)?.abort();discardApprovals(task,'任务已结束，待批准的脚本已作废，未执行',now());task.scriptApproval=null;task.inputApproval=null;task.token=uuid();task.nextObservation=null;task.check=null;task.waitDeadline=null;task.status='ended';task.phase='idle';task.pending=null;task.updatedAt=now();
+        controllerForTab(tabId)?.abort();discardApprovals(task,'任务已结束，待批准的脚本已作废，未执行',now());task.scriptApproval=null;task.inputApproval=null;task.attachmentApproval=null;task.token=uuid();task.nextObservation=null;task.check=null;task.waitDeadline=null;task.status='ended';task.phase='idle';task.pending=null;task.updatedAt=now();
         event(task,'用户已结束任务，下次发送将新建任务');await store.set(tabId,task);return task;
       });
       // Ended tasks keep only image metadata and recognition text; the images themselves are deleted.
@@ -571,6 +606,7 @@
       if(task.sensitiveRequest&&task.reason==='sensitive_access')throw new Error('请先选择是否授权本次对话操作敏感字段');
       if(task.scriptRequest&&task.reason==='script_approval')throw new Error('请先在侧栏批准或拒绝待执行的脚本');
       if(task.inputRequest&&task.reason==='real_input_approval')throw new Error('请先在侧栏允许或拒绝截图/真实输入');
+      if(task.attachmentRequest)throw new Error('请先允许或拒绝模型读取附件');
       if(task.fileRequest&&task.reason==='file_approval')throw new Error('请先在侧栏允许或拒绝文件上传');
       if(task.tabRequest&&task.reason==='tab_access')throw new Error('请先选择是否允许读取该标签页');
       if(task.status==='ended')throw new Error('任务已手动结束，请输入新目标开始新任务');
@@ -775,6 +811,7 @@
         if (task.prefs.maxSteps && task.steps>=task.prefs.maxSteps) {await pause(task,'达到执行轮数上限，点击继续可开启新预算。','budget');return;}
         // Attached images: sent with every request unless this model is known not to see them; then each
         // image is turned into text once by the recognition model (one round), and the text is sent instead.
+        task=await prepareAttachments(task,live);if(!task||!await live())return;
         const vision=images?await images.mode().catch(()=>'unknown'):null;
         // Screenshots reach models not known to be blind; only those get click_point.
         capabilities.vision=!!vision&&vision!=='unsupported';
@@ -793,8 +830,8 @@
           return;
         }
         if(vision&&vision!=='unsupported'&&task.attachments?.length)capabilities.images=task.attachments.map(a=>a.id);
-        const pdfs=(task.files||[]).filter(f=>f.modelInput==='pdf');
-        if(pdfs.length){capabilities.files=pdfs.map(f=>f.id);capabilities.taskId=task.taskId;}
+        const readableFiles=(task.files||[]).filter(f=>['pdf','text'].includes(f.modelInput));
+        if(readableFiles.length){capabilities.files=readableFiles.map(f=>f.id);capabilities.taskId=task.taskId;capabilities.fileConsentIdentity=task.attachmentApproval?.identity;}
         // view_image screenshots wait for this request only (newest 3, current origin). A model found not to see
         // images gets them as recognition text instead; a screenshot lost from storage is reported, not resent.
         if(task.shots?.length){
@@ -863,6 +900,7 @@
         if (!task || !await live()) return;
         const payload = P.agentInput(task,page,siteMemoryIndex,globalMemoryIndex,...tabsArgs,skillIndex);
         const sentEstimate=P.pressure(task,payload,null,modelProtocol,capabilities).estimatedTokens;
+        if(task.attachmentApproval?.scope==='once'){task=await update(tabId,token,t=>{t.attachmentApproval=null;});if(!task||!await live())return;}
         const result = await measured(task,'model',()=>model(payload,controller.signal,capabilities),live);
         if (!await live()) return;
         // The screenshots were in this request: they are not sent again.
@@ -1575,6 +1613,7 @@
       // propagates: absence must be proven, never inferred from a page access error.
       const existing=tools.existingTabIds?new Set(await tools.existingTabIds()):null;
       for(const task of await store.list()){
+        if(task.attachmentApproval?.scope==='once'){await update(task.tabId,task.token,t=>{t.attachmentApproval=null;t.status='paused';t.reason='attachment_expired';event(t,'后台已恢复，一次附件读取授权已失效；请继续后重新确认');});continue;}
         if(existing&&!existing.has(task.tabId)){await memberClosed(task.tabId);continue;}
         if(existing)for(const member of task.members||[])if(member.tabId!==task.tabId&&!existing.has(member.tabId))await memberClosed(member.tabId);
         if(ACTIVE.has(task.status))schedule(task.tabId);else await releaseInput(task.tabId);
@@ -1587,7 +1626,7 @@
       if(!images)return;
       try{await images.prune((await store.list()).filter(t=>t.status!=='ended').map(t=>t.taskId));}catch{ /* retried on the next start */ }
     }
-    return {start,submit,setGoalMode,resolve,choose,finish,stop,takeover,resume,approve,tick,recover,remove,memberClosed,sensitiveAccess,tabAccess,scriptApproval,revokeScriptApproval,inputApproval,revokeInputApproval,fileApproval,removeFile,reviewApprovals,reviewScriptApprovals:reviewApprovals,changeOrigins,members,changeMembers,reviewPermissions,navigationChanged,diagnostics,getSkills,editSkills,getSiteMemory,editSiteMemory,getGlobalMemory,editGlobalMemory,get:async tabId=>{const task=await store.get(tabId);return task&&tools.frameOrigins?{...task,rememberedFrameOrigins:await tools.frameOrigins(task.origin)}:task;}};
+    return {start,submit,setGoalMode,resolve,choose,finish,stop,takeover,resume,approve,tick,recover,remove,memberClosed,sensitiveAccess,tabAccess,scriptApproval,revokeScriptApproval,inputApproval,revokeInputApproval,fileApproval,removeFile,attachmentApproval,revokeAttachmentApproval,reviewApprovals,reviewScriptApprovals:reviewApprovals,changeOrigins,members,changeMembers,reviewPermissions,navigationChanged,diagnostics,getSkills,editSkills,getSiteMemory,editSiteMemory,getGlobalMemory,editGlobalMemory,get:async tabId=>{const task=await store.get(tabId);return task&&tools.frameOrigins?{...task,rememberedFrameOrigins:await tools.frameOrigins(task.origin)}:task;}};
   }
   const api={createRuntime,recent};root.PageAgentRuntime=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

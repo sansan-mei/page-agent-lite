@@ -48,7 +48,8 @@
 | allowedOrigins、scopeRevision | 已记录的任务来源及版本；切换来源自动加入，不作为导航白名单。旧侧栏范围修改接口保留兼容 |
 | members、memberSeq、membersRevision | 成员目录（≤ 8）：tab0 为 kind=initial 的初始标签页，其余为 kind=user_joined 或 task_created；tabRef 按 memberSeq 递增、不复用；membersRevision 是目录版本，与 scopeRevision 独立 |
 | goal、instructions | 原目标与每条补充指令 ≤ inputChars；带时间的补充指令总长 ≤ max(12000, inputChars × 6) |
-| files | 上传文件元数据 `[{id,name,type,size,lastModified,modelInput?}]`，`modelInput:pdf` 表示发送时已告知会向模型提供原件；不含字节或本机路径；作为用户数据跨来源保留 |
+| files | 上传文件元数据 `[{id,name,type,size,lastModified,modelInput?}]`，`modelInput` 缺省为仅文件信息，pdf/text 表示发送原件/正文；text 附 `textTokens` 估算，不含正文；不含字节或本机路径；作为用户数据跨来源保留 |
+| attachmentRequest / attachmentApproval | 模型读取附件内容的待确认请求/授权，绑定模型身份与文件 ID 集合；once / task / denied，见[上下文](context-and-skills.md#上传文件上下文) |
 | fileRequest | 待批准的单次上传请求，含文件元数据与目标身份；无任务级自动批准，见 [运行器](agent-runtime.md#文件上传批准) |
 | attachments | 附图元数据 `[{id, type, width, height, size, time, text?, failed?, error?}]`（≤ 4），text 为识别文字（≤ 2000 字符）；不含图片数据；来源切换保留 |
 | lastView | 最新一次 `view_image` 视口截图的坐标空间（无图片数据），供 `click_point` 换算，点击一次后清空；见 [坐标点击](browser-tools.md#坐标点击) |
