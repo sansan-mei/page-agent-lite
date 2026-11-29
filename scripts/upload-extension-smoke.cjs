@@ -69,7 +69,16 @@ async function poll(fn,label,ms=20000){const until=Date.now()+ms;while(Date.now(
     return original(...args);
    };
   });
-  await panel.locator('#upload-file').setInputFiles(fixturePath);
+  assert.equal(await panel.locator('#upload-files').count(),0);
+  assert.equal(await panel.locator('#attach').isVisible(),true);
+  const previewPath=path.join(temp,'preview.png');
+  const preview=await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=canvas.height=2;return canvas.toDataURL('image/png').split(',')[1];});
+  await fs.writeFile(previewPath,Buffer.from(preview,'base64'));
+  await panel.locator('#image-file').setInputFiles([previewPath,fixturePath]);
+  await panel.locator('#drafts img').waitFor();
+  await poll(()=>panel.locator('#attach').isEnabled(),'mixed attachment picker ready');
+  assert.equal(await panel.locator('#drafts img').count(),1);
+  await panel.locator('#drafts button').click();
   await poll(async()=> (await panel.locator('#file-drafts').textContent()).includes('fixture.bin'),'file draft ready');
   await panel.locator('#instruction').fill('Upload the attached fixture file');await panel.locator('#start').click();
   await panel.locator('#file-approval').waitFor({state:'visible',timeout:20000});

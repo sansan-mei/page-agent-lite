@@ -186,10 +186,10 @@
     "message": "When on, unverified results, stale targets and obstacles are replanned automatically until the task is done, stopped or out of steps"
   },
   "spAttach": {
-    "message": "Add image"
+    "message": "Add attachments"
   },
   "spAttachTitle": {
-    "message": "Add images (or paste / drop them), up to 4 per task"
+    "message": "Add images or files (or paste / drop them)"
   },
   "spImageAlt": {
     "message": "Image {1} to send"
@@ -1033,12 +1033,6 @@
   },
   "spInputGrant": {
     "message": "Screenshots and real input allowed for this task ({1})"
-  },
-  "spUploadFiles": {
-    "message": "Upload files"
-  },
-  "spUploadFilesHint": {
-    "message": "Up to 4 files, 2 MiB each; 3 MiB total per session."
   },
   "spFileApprovalTitle": {
     "message": "Allow these file uploads?"

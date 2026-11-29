@@ -106,7 +106,6 @@
     $('file-request-names').replaceChildren(...(fileRequest?.files||[]).map(file=>{const li=document.createElement('li');li.textContent=file.name;return li;}));
     for(const id of ['file-approve','file-reject'])$(id).disabled=busy||!fileRequest;
     renderFileList('task-files',task?.files||[],true);
-    $('upload-files').disabled=!uploadStore||busy||addingFiles||tabId===null;
     renderFileList('file-drafts',fileDrafts,false);
     // Pending run_script: the full code is shown as text only (never parsed as HTML) before the user decides.
     const scriptRequest=!historyOpen&&current?.status==='paused'&&current?.reason==='script_approval'?current.scriptRequest:null;
@@ -288,7 +287,7 @@
     for(const id of ['grant','grant-all'])$(id).disabled=busy||tabId===null||!tabOrigin;
     const ongoing=ongoingTask();
     $('goal-mode').setAttribute('aria-pressed',String(goalOn()));$('goal-mode').disabled=busy||tabId===null;
-    $('attach').disabled=busy||tabId===null;
+    $('attach').disabled=busy||adding||addingFiles||tabId===null;
     $('start').textContent=t('spSend');
     $('start').title=ongoing?t('spSendContinue'):t('spSendStart');
     $('instruction').placeholder=ongoing?t('spPlaceholderOngoing'):t('spPlaceholderNew');
@@ -430,12 +429,10 @@
     try{await uploadStore.removeDraft(id);fileDrafts=fileDrafts.filter(f=>f.id!==id);}catch{$('status').textContent=t('spFileFailed');}
     finally{addingFiles=false;render();}
   }
-  $('upload-files').addEventListener('click',()=>$('upload-file').click());
-  $('upload-file').addEventListener('change',()=>{
-    const files=Array.from($('upload-file').files||[]);$('upload-file').value='';
+  async function addFiles(files){
     if(!uploadStore||busy||addingFiles||!files.length)return;
     addingFiles=true;render();
-    void (async()=>{try{
+    try{
       for(const file of files){
         const attached=ongoingTask()?task.files||[]:[];
         if(fileDrafts.length+attached.length>=U.PER_TASK||file.size>U.MAX_BYTES||fileDrafts.concat(attached).reduce((n,f)=>n+f.size,0)+file.size>U.MAX_TOTAL_BYTES){$('status').textContent=t('spFileLimit');break;}
@@ -443,8 +440,8 @@
         const item=await uploadStore.putDraft({id:'file_'+crypto.randomUUID().replace(/-/g,''),name:file.name,type:file.type,size:file.size,lastModified:file.lastModified,data});
         fileDrafts.push(item);
       }
-    }catch{$('status').textContent=t('spFileFailed');}finally{addingFiles=false;render();}})();
-  });
+    }catch{$('status').textContent=t('spFileFailed');}finally{addingFiles=false;render();}
+  }
   for(const [id,allow] of [['file-approve',true],['file-reject',false]])$(id).addEventListener('click',()=>{if(task?.fileRequest)void action('task:file-approval',{taskId:task.taskId,requestId:task.fileRequest.id,allow,scope:'once'});});
   // Task images: compressed and stored as drafts in IndexedDB here; only their ids go with the next send.
   const A=globalThis.PageAgentAttachments;let drafts=[],adding=false;
@@ -469,17 +466,24 @@
         try{await A.store().put({id,...image});}catch{$('status').textContent=t('spImageSaveFailed');continue;}
         drafts.push({id,data:image.data});renderDrafts();
       }
-    }finally{adding=false;}
+    }finally{adding=false;render();}
   }
   async function discardDraft(id){drafts=drafts.filter(item=>item.id!==id);renderDrafts();try{await A.store().discard(id);}catch{ /* pruned after a day */ }}
+  async function addAttachments(files){
+    if(busy||adding||addingFiles||!files.length)return;
+    const isImage=file=>file.type.startsWith('image/');
+    const images=files.filter(isImage);
+    if(images.length)await addImages(images);
+    await addFiles(files.filter(file=>!isImage(file)));
+  }
   if(A){
     $('attach').hidden=false;
     $('attach').addEventListener('click',()=>$('image-file').click());
-    $('image-file').addEventListener('change',()=>{const files=Array.from($('image-file').files||[]);$('image-file').value='';void addImages(files);});
-    $('instruction').addEventListener('paste',e=>{const {files}=A.fromTransfer(e.clipboardData);if(!files.length)return;e.preventDefault();void addImages(files);});
+    $('image-file').addEventListener('change',()=>{const files=Array.from($('image-file').files||[]);$('image-file').value='';void addAttachments(files);});
+    $('instruction').addEventListener('paste',e=>{const {files}=A.fromTransfer(e.clipboardData);if(!files.length)return;e.preventDefault();void addAttachments(files);});
     $('composer').addEventListener('dragover',e=>{e.preventDefault();$('composer').classList.add('dragging');});
     $('composer').addEventListener('dragleave',()=>$('composer').classList.remove('dragging'));
-    $('composer').addEventListener('drop',e=>{e.preventDefault();$('composer').classList.remove('dragging');const {files,url}=A.fromTransfer(e.dataTransfer);if(url){$('status').textContent=t('spImageUrl');return;}void addImages(files);});
+    $('composer').addEventListener('drop',e=>{e.preventDefault();$('composer').classList.remove('dragging');const {files,url}=A.fromTransfer(e.dataTransfer);if(url){$('status').textContent=t('spImageUrl');return;}void addAttachments(files);});
   }
   // Turning goal mode on also gets run_script ready: ask for the optional userScripts permission
   // inside this click (user gesture), then hint once if Chrome's "Allow User Scripts" toggle is off.
