@@ -306,7 +306,8 @@ async function startServer() {
       if(task==='agent'){
         const data=JSON.parse(input),field=data.page.elements.find(e=>e.tag==='input'),link=data.page.elements.find(e=>e.tag==='a');
         if(data.goal==='Browser entry smoke'){
-          const plan=data.page.browser?{action:'navigate',value:'http://127.0.0.1:'+server.address().port+'/task-one',reply:'Open authorized site'}:{action:'done',reply:'Opened webpage'};
+          const readSkill=data.results.some(result=>result.action==='skill_read');
+          const plan=data.page.browser&&!readSkill?{action:'skill_read',id:'browser_entry',reply:'Read navigation skill before opening the site'}:data.page.browser?{action:'navigate',value:'http://127.0.0.1:'+server.address().port+'/task-one',reply:'Open authorized site'}:{action:'done',reply:'Opened webpage'};
           res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(plan)}}]}));return;
         }
         if(data.goal==='Cross origin smoke'){
@@ -658,7 +659,7 @@ let context, page, optionsPage, cdpSession, fixtureBase;
   await page.goto('about:blank');await page.bringToFront();
   const browserEntry=await command('task:submit',{goal:'Browser entry smoke'});assert.equal(browserEntry.ok,true,JSON.stringify(browserEntry));
   await poll(async()=>((await command('task:get')).value?.status)==='completed','browser entry navigates with existing host permission',20000);
-  const browserOpened=(await command('task:get')).value;assert.equal(browserOpened.taskId,browserEntry.value.taskId);assert.equal(browserOpened.origin,origin);assert.equal(page.url(),origin+'/task-one');
+  const browserOpened=(await command('task:get')).value;assert.equal(browserOpened.taskId,browserEntry.value.taskId);assert.equal(browserOpened.origin,origin);assert.equal(page.url(),origin+'/task-one');assert.ok(browserOpened.displayLog?.results?.some(result=>result.action==='skill_read')||browserOpened.results.some(result=>result.action==='skill_read'),'skill read did not block navigation');
   pass('internal tab navigates with existing browser permission without a separate task grant and continues the same task on a real webpage');
   // The task-end review adds one round after completion; count only the task's own rounds.
   const work=t=>t.steps-(['running','done'].includes(t.reviewState)?1:0);

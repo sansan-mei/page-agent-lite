@@ -1052,3 +1052,37 @@ test('stopping during history lookup drops late records',async()=>{
  await f.runtime.start(1,'Read');const ticking=f.runtime.tick(1);await started;await f.runtime.stop(1);release();await ticking;
  const t=await f.runtime.get(1);assert.equal(t.status,'stopped');assert.ok(!JSON.stringify(t).includes('Late private record'));
 });
+
+
+test('internal page reads an upload skill then navigates without asking for a URL or reading DOM',async()=>{
+ let calls=0;
+ const skills={async read(){return {version:0,notes:[{id:'upload',description:'Upload a file',sites:['https://b.test'],text:'Open the public homepage, then find the upload control.'}]};}};
+ const f=crossFixture({skills,model:async()=>({text:JSON.stringify(++calls===1?{reply:'Read upload skill',action:'skill_read',id:'upload'}:{reply:'Open requested site',action:'navigate',value:'https://b.test/'})})});
+ f.state.url='chrome://newtab/';await f.runtime.start(1,'Send this image to the service');await f.runtime.tick(1);
+ let task=await f.store.get(1);assert.equal(task.status,'running');assert.equal(task.results.at(-1).result.skill.id,'upload');assert.deepEqual(f.reads,[]);
+ await f.runtime.tick(1);assert.equal(f.dispatches.length,1);assert.equal(f.dispatches[0].plan.action,'navigate');
+ assert.notEqual((await f.store.get(1)).reason,'access');assert.deepEqual(f.reads,[]);
+});
+test('internal page rejects page-only tools as fixable plans, then can navigate',async()=>{
+ let calls=0;
+ const f=crossFixture({model:async()=>({text:JSON.stringify(++calls===1?{reply:'Try script',action:'run_script',value:'document.title'}:{reply:'Open site',action:'navigate',value:'https://b.test/'})})});
+ f.state.url='about:blank';await f.runtime.start(1,'Open site');await f.runtime.tick(1);
+ const task=await f.store.get(1);assert.equal(task.status,'running');assert.equal(task.results.at(-1).outcome.code,'INVALID_PLAN');assert.equal(task.results.at(-1).outcome.dispatch,'not_sent');
+ await f.runtime.tick(1);assert.equal(f.dispatches.length,1);assert.deepEqual(f.reads,[]);
+});
+test('internal observe options never inject into or read browser DOM',async()=>{
+ const f=fixture({tools:{async tab(){return {url:'chrome://newtab/',status:'complete'};},async observe(){throw Error('internal DOM read');}},model:async()=>({text:JSON.stringify({reply:'Refresh',action:'observe',value:{query:'upload'}})})});
+ await f.runtime.start(1,'Open a service');await f.runtime.tick(1);
+ const task=await f.store.get(1);assert.equal(task.status,'running');assert.equal(task.nextObservation,null);assert.equal(task.results.at(-1).outcome.code,'BROWSER_CONTEXT');assert.equal(f.executed.length,0);
+});
+test('internal native and JSON tools omit page actions but retain navigation and skills without polluting normal tools',()=>{
+ const P=require('../extension/prompts.js'),caps={browser:true,scripts:true,realInput:true,vision:true};
+ const internal=P.agentTools(caps).map(t=>t.function.name);
+ for(const name of ['navigate','tab','skill_read','global_memory','read_references'])assert.ok(internal.includes(name),name);
+ for(const name of ['click','fill','upload_file','run_script','click_point','site_memory','verify'])assert.equal(internal.includes(name),false,name);
+ assert.equal(P.agentTools(caps).find(t=>t.function.name==='view_image').function.parameters.properties.id.description,'imageN');
+ assert.ok(P.agentTools({...caps,browser:false}).some(t=>t.function.name==='click'));
+ const system=P.agentSystem('Chinese','json',caps),actions=system.match(/action \(([^)]+)\)/)[1].split('|');
+ assert.ok(actions.includes('skill_read'));assert.equal(actions.includes('upload_file'),false);
+ assert.equal(P.browserActionAllowed({action:'read_references',value:[{action:'site_memory_read',id:'a'}]}),false);
+});

@@ -777,7 +777,7 @@
         const skillIndex=skills?P.skillIndex((await skills.read(null).catch(()=>({notes:[]}))).notes,task.origin):[];
         const modelIdentity=await identity(),modelProtocol=await protocol();
         const scriptState=task.origin==='browser'?{permission:false,api:false,available:false}:await scriptAccess().catch(()=>({permission:false,api:false,available:false}));
-        const capabilities={scripts:scriptState?.available===true,realInput:await realInputOn()};
+        const capabilities={browser:task.origin==='browser',scripts:task.origin!=='browser'&&scriptState?.available===true,realInput:await realInputOn()};
         if(task.scriptApproval&&scriptState?.permission!==true){task=await update(tabId,token,t=>{t.scriptApproval=null;event(t,'脚本执行权限已撤销，本任务的脚本自动批准已取消');});if(!task)return;}
         if(task.inputApproval&&!capabilities.realInput){task=await update(tabId,token,t=>{t.inputApproval=null;event(t,'「真实输入与截图」已关闭，本任务的自动批准已取消');});if(!task)return;}
         if(!await live())return;
@@ -930,13 +930,13 @@
         }
         let plan;try{
           plan=C.agentModelPlan(planText, {nodes:new Map(snap.page.elements.map(e=>[e.id,true]))});
+          if(task.origin==='browser'&&!P.browserActionAllowed(plan))throw new Error('当前为浏览器内部页，没有网页控件；可先读取技能或全局记忆，再用 navigate 或 tab 打开目标网站。不要因内部页要求用户提供已知网站的网址');
           // Reject a button mistaken for a file input before asking for approval or reading bytes.
           if(plan.action==='upload_file'){
             const target=snap.page.elements.find(e=>e.id===plan.id);
             if(target?.tag!=='input'||target.type!=='file')throw new Error('upload_file 需要当前快照的 input[type=file] 目标；上传按钮不能代替文件输入框，请重新观察');
           }
         }catch(error){throw invalidPlan(error,planText);}
-        if(task.origin==='browser'&&!['navigate','tab_open','tab_switch','done','pause','conversation_list','conversation_read'].includes(plan.action)){await pause(task,'请提供要打开的网站；当前标签页不支持网页操作','access');return;}
         if(plan.subgoals!==undefined){
           const updates=plan.subgoals.map(g=>{
             const checks=g.checks?bindPlan(g.checks,snap):[],verification=checks.length?G.evaluate(checks,snap):null;
@@ -1013,6 +1013,9 @@
         if(plan.action.startsWith('global_memory_')){await globalMemoryAction(task,plan,shared.version,controller.signal);return;}
         if(plan.action.startsWith('site_memory_')){await siteMemoryAction(task,plan,durable.version,controller.signal);return;}
         if(plan.action==='skill_read'){await skillRead(task,plan,controller.signal);return;}
+        if(plan.action==='observe'&&task.origin==='browser'){
+          await update(tabId,token,t=>{t.phase='observe';t.nextObservation=null;t.results=t.results.concat({...call,action:'observe',result:{browser:true,url:snap.url,message:'浏览器内部页，无可读取的网页内容；请打开目标网站后继续'},outcome:T.result({status:'success',scope:'dispatch',code:'BROWSER_CONTEXT',message:'浏览器上下文已刷新，未读取内部页 DOM'})});});return;
+        }
         if(plan.action==='observe'){
           if(plan.value&&typeof plan.value==='object'){
             await update(tabId,token,t=>{t.phase='observe';t.nextObservation={value:plan.value,url:snap.url,documentId:snap.documentId};t.results=t.results.concat({...call,action:'observe',outcome:T.result({status:'success',scope:'dispatch',code:'READ_SCOPE_SET',message:'下一轮重新读取指定控件范围'})});});return;

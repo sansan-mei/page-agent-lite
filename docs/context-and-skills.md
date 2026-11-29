@@ -2,6 +2,8 @@
 
 ## 每轮模型输入
 
+浏览器内部页通过 `capabilities.browser` 缩减 JSON 与原生工具列表，只提供可用的后台/导航工具；约束见[运行器](agent-runtime.md#浏览器对话)。
+
 `prompts.js` 组装稳定系统指令和每轮输入；`backend.js` 以非流式 Chat Completions 发送。每次请求无状态（系统指令 + 含历史的单条用户输入），不回传 tool 结果消息。
 
 - 每轮输入是一个 JSON，字段顺序为：`taskScope`（当前来源与授权集合，只读）、`goal`、`instructions`（按时间排序）、`files`（有上传文件时）、`images`（有附图时）、`screenshots`（有待发截图时）、`taskPlan`、`taskSummary`、`historyIndex`、`results`、`siteMemoryIndex`、`globalMemoryIndex`、`memoryReview`、`uncertainClicks`……最后是当前页面快照。稳定内容在前，变化内容在后，便于服务商前缀缓存。

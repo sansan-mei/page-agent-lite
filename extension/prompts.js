@@ -6,7 +6,15 @@
   // the model is not known to be blind, so screenshots reach it and click_point is offered; capabilities.realInput: the
   // user's real input & screenshots switch is on, so page screenshots, click_point and trusted:true exist at all.
   // The system prompt, native tools and the runtime check all read the same per-turn flags.
-  const exposed=(capabilities={})=>core().agentToolNames().filter(name=>(capabilities.scripts===true||!scriptTools()?.handles(name))&&(name!=='click_point'||capabilities.vision===true&&capabilities.realInput===true));
+  const browserActions=new Set(['navigate','tab_open','tab_switch','tab_close','done','pause','observe','wait','view_image','skill_read','read_references','history_read','conversation_list','conversation_read','global_memory_read','global_memory_write','global_memory_delete','global_memory_clear']);
+  function browserActionAllowed(plan){
+    if(!browserActions.has(plan.action))return false;
+    if(plan.action==='view_image')return /^image[1-9]$/.test(plan.id||'');
+    if(plan.action==='wait')return !plan.expected;
+    if(plan.action==='read_references')return (plan.value||[]).every(item=>['global_memory_read','skill_read'].includes(item.action));
+    return true;
+  }
+  const exposed=(capabilities={})=>core().agentToolNames().filter(name=>(capabilities.browser!==true||browserActions.has(name))&&(capabilities.scripts===true||!scriptTools()?.handles(name))&&(name!=='click_point'||capabilities.vision===true&&capabilities.realInput===true));
   // Model-facing names: grouped tools (click, tab, site_memory, global_memory) take op; see core agentToolGroups.
   const publicTools=(capabilities={})=>core().agentPublicTools(exposed(capabilities));
   // The only protocol-dependent sentence; every other rule is shared by both protocols.
@@ -35,7 +43,7 @@ expected: 1..5 AND conditions {kind,id|target,value?}. Every kind except url_* n
 Outcomes: sent means dispatched only; not_satisfied is an observed mismatch; unknown is missing evidence; pending is handled by the runtime. reconnected or document_changed just means re-read the current page. Never replay a side effect that may already have happened: uncertainClicks lists controls not to click again on this document; on CONDITION_TIMEOUT check the fresh page, re-apply a fill/check/select that visibly did not stick, never re-click.
 
 ## Navigation and tabs
-navigate takes an absolute http(s) URL given by the user, shown on the page, or a well-known public homepage; never invent private routes or use logout/delete/action URLs as shortcuts. Browser host permission is the only gate; taskScope.allowedOrigins is history, not an allowlist. A new origin drops earlier results and site context; observe afresh. page.browser=true is an internal page: you can answer, pause, navigate, open a task tab or switch tabs. When the user asks to open a known service, navigate to its well-known public homepage directly, even from a blank/new tab; do not ask for a URL just because the current page is internal. Ask only if the intended destination is ambiguous or unknown.
+navigate takes an absolute http(s) URL given by the user, shown on the page, or a well-known public homepage; never invent private routes or use logout/delete/action URLs as shortcuts. Browser host permission is the only gate; taskScope.allowedOrigins is history, not an allowlist. A new origin drops earlier results and site context; observe afresh. page.browser=true is an internal page: you can answer, pause, navigate, manage tabs, read skills and global memory, read task history, refresh this browser context or wait without page conditions. You may read relevant skills before navigating; an internal page is not a blocker. It has no DOM: page controls, scripts and screenshots are unavailable until you navigate. When the user asks to open a known service, navigate to its well-known public homepage directly, even from a blank/new tab; do not ask for a URL just because the current page is internal. Ask only if the intended destination is ambiguous or unknown.
 tabs lists task tabs {tabRef,kind,active,origin,title}; actions target the active one. otherTabs lists other open tabs (title and origin only); when the user means one, tab op=switch to its openN ref and it is automatically adopted when this conversation has browserWide access and the browser has granted host permission; otherwise the user is asked to share it (TAB_ACCESS_DENIED: do not ask again). tab op=open (value=url) opens a background task tab; op=close closes a non-active task_created tab. Put whatever the next tab needs into handoff (up to 2000 characters). Check tabTrail and do not bounce between tabs without page work; the runtime pauses after 6 such moves (10 in goalMode). Prefer navigate unless several pages are needed at once.
 
 ## Memory and skills
@@ -90,13 +98,15 @@ goalMode=true means keep pursuing the goal until it is verifiably done: prefer r
   const READ_ONLY=new Set(['done','pause','observe','view_image','verify','wait','history_read','conversation_history','skill_read','read_references','request_sensitive_access']);
   const toolCache=new Map();
   function agentTools(capabilities={}){
-    const real=capabilities.realInput===true,key=(capabilities.scripts===true?'scripts':'base')+(capabilities.vision===true?'+vision':'')+(real?'+real':'');
+    const real=capabilities.realInput===true,key=(capabilities.scripts===true?'scripts':'base')+(capabilities.vision===true?'+vision':'')+(real?'+real':'')+(capabilities.browser===true?'+browser':'');
     if(toolCache.has(key))return toolCache.get(key);
     const C=core(),extra=scriptTools()?.tools||{};
     const list=publicTools(capabilities).map(name=>{
       let [description,params,required]=toolSpecs[name]||extra[name]||['Registered action.',{id:{type:'string'},value:{}},[]];
+      if(capabilities.browser===true&&name==='read_references'){params=JSON.parse(JSON.stringify(params));params.value.items.properties.action.enum=['global_memory','skill_read'];}
+      if(capabilities.browser===true&&name==='wait')params={};
       // Real input & screenshots off: view_image only re-asks attached images and trusted:true does not exist.
-      if(!real&&name==='view_image')[description,params]=['Ask again about an attached image.',{id:{type:'string',description:'imageN'},value:params.value}];
+      if((!real||capabilities.browser===true)&&name==='view_image')[description,params]=['Ask again about an attached image.',{id:{type:'string',description:'imageN'},value:params.value}];
       if(!real&&params.trusted){const {trusted,...rest}=params;params=rest;}
       // Field rules (condition, subgoal and value formats) live once in the system prompt to keep the schema small.
       const properties={reply:{type:'string'},...params};
@@ -223,6 +233,6 @@ goalMode=true means keep pursuing the goal until it is verifiably done: prefer r
     const budget=prefs.contextTokens-2000;
     return {tokens,estimatedTokens,budget,trigger:Math.floor(budget*prefs.compressionThreshold/100),source:anchored?'api_plus_estimate':'estimate'};
   }
-  root.PageAgentPrompts={IMAGE_NOTE,IMAGE_TOKENS,recognitionSystem,agentSystem,agentTools,agentInput,conversationSummarySystem,summarySystem,parseSummary,reviewSystem,reviewInput,parseReview,skillIndex,contextPreferences,estimateTokens,pressure};
+  root.PageAgentPrompts={browserActionAllowed,IMAGE_NOTE,IMAGE_TOKENS,recognitionSystem,agentSystem,agentTools,agentInput,conversationSummarySystem,summarySystem,parseSummary,reviewSystem,reviewInput,parseReview,skillIndex,contextPreferences,estimateTokens,pressure};
   if(typeof module!=='undefined')module.exports=root.PageAgentPrompts;
 })(globalThis);
