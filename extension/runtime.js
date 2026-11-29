@@ -927,7 +927,14 @@
         if(!await live())return;
         planText=result.text;
         }
-        let plan;try{plan=C.agentModelPlan(planText, {nodes:new Map(snap.page.elements.map(e=>[e.id,true]))});}catch(error){throw invalidPlan(error,planText);}
+        let plan;try{
+          plan=C.agentModelPlan(planText, {nodes:new Map(snap.page.elements.map(e=>[e.id,true]))});
+          // Reject a button mistaken for a file input before asking for approval or reading bytes.
+          if(plan.action==='upload_file'){
+            const target=snap.page.elements.find(e=>e.id===plan.id);
+            if(target?.tag!=='input'||target.type!=='file')throw new Error('upload_file 需要当前快照的 input[type=file] 目标；上传按钮不能代替文件输入框，请重新观察');
+          }
+        }catch(error){throw invalidPlan(error,planText);}
         if(task.origin==='browser'&&!['navigate','tab_switch','done','pause'].includes(plan.action)){await pause(task,'请提供要打开的网站；当前标签页不支持网页操作','access');return;}
         if(plan.subgoals!==undefined){
           const updates=plan.subgoals.map(g=>{

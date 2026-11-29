@@ -34,7 +34,8 @@ const path=require('node:path');
   assert.ok(!JSON.stringify(r.after).includes('fakepath'));assert.ok(!JSON.stringify(r.after).includes('YWJj'));
   const boxless=await page.evaluate(async()=>{
    const host=document.createElement('file-uploader');host.style.display='contents';
-   host.innerHTML='<button aria-label="Upload documents">Upload documents</button><input id="boxless-file" hidden type="file" accept=".json">';document.body.append(host);
+   host.innerHTML='<button role="menuitem" aria-haspopup="dialog" aria-label="Upload documents"><span aria-hidden="true">attach_file</span><span>Upload documents</span></button><input id="boxless-file" style="display:none" type="file" accept=".json">';
+   const outer=document.createElement('upload-menu');outer.innerHTML='<input hidden type="file" accept="image/*"><input hidden type="file" accept=".json">';outer.append(host);document.body.append(outer);
    let clicks=0;host.querySelector('button').onclick=()=>clicks++;
    const send=m=>new Promise(resolve=>listener(m,{id:'test',url:'chrome-extension://test/background.js'},resolve));
    const s=(await send({type:'agent:observe'})).value,target=s.page.elements.find(e=>e.type==='file'&&e.label==='Upload documents');
@@ -49,7 +50,7 @@ const path=require('node:path');
    const before=(await send({type:'agent:observe'})).value,id=before.page.elements.find(e=>e.type==='file'&&e.label==='Upload documents').id;
    host.querySelector('button').hidden=true;
    const stale=await send({type:'agent:execute',url:before.url,documentId:before.documentId,snapshotId:before.snapshotId,plan:{action:'upload_file',id,value:['file_json'],reply:'Stale upload'},uploadFiles:[]});
-   host.remove();return {found:true,result,text,clicks,excluded,stale};
+   outer.remove();return {found:true,result,text,clicks,excluded,stale};
   });
   assert.equal(boxless.found,true,'Hidden file input must use the visible button even when its wrapper has no layout box');
   assert.equal(boxless.result.ok,true);assert.equal(boxless.text,'{}');assert.equal(boxless.clicks,0);

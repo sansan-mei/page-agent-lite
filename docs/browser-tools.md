@@ -78,7 +78,7 @@ observe 的 value：
 | value | 作用 | 返回 |
 |---|---|---|
 | 非负整数 | 正文从该 UTF-16 偏移读取 | `page.textRange {start,end,total,nextOffset}` |
-| `{elementOffset, query}` | 控件分页；query 为 ≤ 180 字符纯文字，匹配标签或 name 子串（不区分大小写） | `page.elementRange` |
+| `{elementOffset, query}` | 控件分页；query 为 ≤ 180 字符纯文字，匹配标签或 name 子串（不区分大小写）；空白按不筛选控件处理 | `page.elementRange` |
 | `{regionOffset, regionQuery}` | 区域分页；regionQuery 只匹配区域名称 | `page.regionRange` |
 | `{regionQuery, regionTextOffset}` | 单个区域内部文字分段（必须带 regionQuery） | `region.textRange` |
 | `{includeText:false}` | 省略整页正文，仍提供控件和区域 | `textRange.omitted=true` |
@@ -101,7 +101,7 @@ observe 的 value：
 
 ## 受控文件上传
 
-`upload_file` 只接受当前快照的 `input[type=file]` ID 与本任务已选择文件的 ID 数组，不接受本机路径、选择器或任意字节。文件目标只允许该动作；不通过 fill/click 打开系统文件选择器。
+`upload_file` 只接受当前快照的 `input[type=file]` ID 与本任务已选择文件的 ID 数组，不接受本机路径、选择器或任意字节。文件目标只允许该动作；不通过 fill/click 打开系统文件选择器。后台在请求批准前拒绝把普通上传按钮当作文件输入框的计划，交回模型重新观察。
 
 - 快照提供 `accept`、`multiple` 和已选文件的名称、类型、大小，不暴露本机路径或内容。执行前核对文件 ID、载荷顺序、大小、编码、目标 `accept` 和 `multiple`。
 - 隐藏文件框须有同文档唯一可见关联 label，或紧邻包装区域中唯一文件框与唯一可见上传按钮（包装可为无布局框的自定义元素或 `display:contents`，按钮本身须可见且有尺寸）；关联歧义、无可见关联、目录选择均不支持。单层同源 iframe 使用框架自身窗口执行；跨源 iframe 即使已授权读取也不支持上传。

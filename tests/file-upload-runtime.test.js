@@ -16,7 +16,7 @@ function fixture(plans=[upload()],extra={}){
     async read(id,taskId){reads.push({id,taskId,phase:(await store.get(1)).phase});return id===META.id&&owner===taskId?raw:null;},
     async removeFile(id,taskId){if(id===META.id&&owner===taskId)raw=null;},async remove(){raw=null;},async prune(){}};
   const tools={async tab(id){return {id,url:page.url,status:'complete'};},async listTabs(){return [{id:1,url:page.url}];},async hasOriginAccess(){return true;},
-    async observe(){return {url:page.url,documentId:page.documentId,snapshotId:'s'+(++seq),readyState:'complete',page:{text:'Upload a document',elements:[{id:'t0',key:'upload',label:'Report',tag:'input',type:'file',upload:true}],regions:[]}};},
+    async observe(){return {url:page.url,documentId:page.documentId,snapshotId:'s'+(++seq),readyState:'complete',page:{text:'Upload a document',elements:[{id:'t0',key:'upload',label:'Report',tag:'input',type:'file',upload:true,...page.target}],regions:[]}};},
     async execute(tabId,pending,policy){
       // The tool validates document identity, as browser-tools does before touching the DOM.
       if(pending.documentId!==page.documentId)throw Object.assign(new Error('Document changed'),{code:'STALE',beforeDispatch:true});
@@ -237,4 +237,15 @@ test('PDF model input is task-bound across origins and removed refs never reach 
  assert.deepEqual(seen[0].caps.files,['file_a']);assert.equal(seen[0].caps.taskId,task.taskId);assert.equal(seen[0].input.files[0].modelInput,'pdf');assert.equal(f.executed.length,0);assert.equal(f.reads.length,0,'runtime passes refs; backend owns model bytes');
  f.page.url='https://b.test/form';await f.runtime.resume(1);await f.runtime.tick(1);task=await f.runtime.get(1);assert.equal(seen.at(-1).input.taskScope.activeOrigin,'https://b.test');assert.deepEqual(seen.at(-1).caps.files,['file_a']);
  await f.runtime.removeFile(1,{taskId:task.taskId,id:'file_a'});await f.runtime.resume(1);await f.runtime.tick(1);assert.equal(seen.at(-1).caps.files,undefined);assert.equal(seen.at(-1).input.files,undefined);
+});
+
+test('upload button is rejected before approval and bytes; a fresh file target can then be approved',async()=>{
+ const f=fixture([upload(),upload()]);f.page.target={tag:'button',type:'button'};
+ await f.runtime.submit(1,'Upload the report',{files:['file_a']});await f.runtime.tick(1);
+ const rejected=await f.runtime.get(1);
+ assert.equal(last(rejected).code,'INVALID_PLAN');assert.equal(rejected.status,'running');
+ assert.ok(!rejected.fileRequest);assert.equal(f.reads.length,0);assert.equal(f.executed.length,0);
+ f.page.target={};await f.runtime.tick(1);const t=await f.runtime.get(1);
+ assert.equal(t.reason,'file_approval');await f.runtime.fileApproval(1,decision(t));await f.runtime.tick(1);
+ assert.equal(f.executed.length,1);assert.equal(f.reads.length,1);
 });

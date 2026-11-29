@@ -155,6 +155,8 @@ function agentContext(n){
  return {path:path.reverse(),description:refs(n,'aria-describedby')};
 }
 function agentReadOptions(value){
+ // Empty literal queries mean an unfiltered control read, including model-supplied defaults.
+ if(value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.query==='string'&&value.query.length<=180&&!value.query.trim()){value={...value};delete value.query;if(!Object.keys(value).length)value.elementOffset=0;}
  if(!value||typeof value!=='object'||Array.isArray(value)||!Object.keys(value).length||Object.keys(value).some(k=>!['elementOffset','query','regionOffset','regionQuery','regionTextOffset','includeText'].includes(k))||value.regionTextOffset!==undefined&&(!Number.isSafeInteger(value.regionTextOffset)||value.regionTextOffset<0||typeof value.regionQuery!=='string'||!value.regionQuery.trim())||value.includeText!==undefined&&typeof value.includeText!=='boolean'||value.elementOffset!==undefined&&(!Number.isSafeInteger(value.elementOffset)||value.elementOffset<0)||value.regionOffset!==undefined&&(!Number.isSafeInteger(value.regionOffset)||value.regionOffset<0)||value.regionQuery!==undefined&&(typeof value.regionQuery!=='string'||!value.regionQuery.trim()||value.regionQuery.length>180)||value.query!==undefined&&(typeof value.query!=='string'||!value.query.trim()||value.query.length>180))throw new Error('Invalid element reading scope');
  return value;
 }
@@ -310,7 +312,7 @@ function agentPlan(raw,snap){
    if(g.checks!==undefined){const G=typeof module!=='undefined'?require('./conditions.js'):root.PageAgentConditions;g.checks=G.normalize(g.checks);G.validate(g.checks);}
   }
  }
- if(p.action==='observe'&&p.value!==undefined){if(typeof p.value==='object')agentReadOptions(p.value);else if(!Number.isSafeInteger(p.value)||p.value<0)throw new Error('Invalid text offset');}
+ if(p.action==='observe'&&p.value!==undefined){if(typeof p.value==='object')p.value=agentReadOptions(p.value);else if(!Number.isSafeInteger(p.value)||p.value<0)throw new Error('Invalid text offset');}
  if(p.action==='read_references'){
   if(!Array.isArray(p.value)||p.value.length<2||p.value.length>8||p.id!==undefined||p.expected!==undefined)throw new Error('批量参考读取需要 2–8 项，且不带 id 或 expected');
   const refs=new Set();

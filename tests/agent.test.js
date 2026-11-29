@@ -224,7 +224,7 @@ test('control paging and literal lookup expose late targets without inferring ab
  const missing=C.agentSnapshot(document,{query:'Hidden secret'});assert.equal(missing.page.elementRange.total,0);
  assert.equal(require('../extension/conditions.js').evaluate([{kind:'element_absent',target:{category:'element',label:'Hidden secret'}}],missing).status,'unknown');
  assert.equal(C.agentSnapshot(document,{query:'Entry 2',elementOffset:999}).page.elements.length,0);
- for(const value of [{},{elementOffset:-1},{query:''},{query:'x'.repeat(181)},{query:'.button',selector:'button'},[],null]){
+ for(const value of [{},{elementOffset:-1},{query:42},{query:'x'.repeat(181)},{query:'.button',selector:'button'},[],null]){
   assert.throws(()=>C.agentPlan(JSON.stringify({reply:'find',action:'observe',value}),first));
  }
  const literal=C.agentSnapshot(document,{query:'Entry .*'});assert.equal(literal.page.elements.length,0);

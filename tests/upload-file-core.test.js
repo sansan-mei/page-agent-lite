@@ -21,3 +21,16 @@ test('upload browser route requires approval, task binding and exact payload bef
  assert.equal((await tools.execute(1,{...approved,frameRoute:{}},policy)).code,'UPLOAD_FRAME_UNSUPPORTED');assert.equal(sent.length,0);
  await tools.execute(1,approved,policy);assert.equal(sent.length,1);assert.deepEqual(sent[0].uploadFiles,[file]);assert.ok(!JSON.stringify(pending).includes('YQ=='));
 });
+
+test('empty observe queries refresh controls while preserving other scope options',()=>{
+ const {parseHTML}=require('linkedom');
+ const {document}=parseHTML('<html><body><button>Upload files</button><button>Other</button></body></html>');
+ for(const query of ['', '  ']){
+  const plan=C.agentPlan(JSON.stringify({action:'observe',reply:'Refresh controls',value:{query,includeText:false}}),{nodes:new Map()});
+  assert.deepEqual(plan.value,{includeText:false});
+  const snap=C.agentSnapshot(document,plan.value);
+  assert.equal(snap.page.elements.length,2);assert.equal(snap.page.text,'');
+  assert.equal(C.agentSnapshot(document,{query}).page.elements.length,2);
+ }
+ for(const query of [false,42,[],{}])assert.throws(()=>C.agentPlan(JSON.stringify({action:'observe',value:{query},reply:'Read'}),{nodes:new Map()}));
+});
