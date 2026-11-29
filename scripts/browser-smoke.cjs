@@ -38,6 +38,7 @@ const { execFileSync } = require('node:child_process');
 
 // ── Guard: CI-only ───────────────────────────────────────────────────────
 const localSmoke=process.argv.includes('--local');
+let durableInlineSeen=false;
 if (!localSmoke && (process.env.GITHUB_ACTIONS !== 'true' || process.env.CI !== 'true')) {
   throw new Error(
     'Real Chromium smoke test requires CI environment variables; do not run locally.'
@@ -352,8 +353,9 @@ async function startServer() {
         if(data.goal.startsWith('Durable smoke')){
           let plan={reply:'durable done',action:'done'};
           if(data.goal==='Durable smoke save'&&!data.siteMemoryIndex.some(n=>n.id==='workflow'))plan={reply:'save durable',action:'site_memory',op:'write',id:'workflow',value:'Verified workflow: review before saving'};
-          if(data.goal==='Durable smoke recall'&&!data.results.some(r=>r.action==='site_memory'&&r.op==='read')){
-            assert.ok(data.siteMemoryIndex.some(n=>n.id==='workflow'));assert.ok(!input.includes('Verified workflow: review before saving'));plan={reply:'read durable',action:'site_memory',op:'read',id:'workflow'};
+          // Small site notebooks are inlined into siteMemoryIndex, so recall needs no site_memory read round.
+          if(data.goal==='Durable smoke recall'){
+            const note=data.siteMemoryIndex.find(n=>n.id==='workflow');assert.equal(note?.text,'Verified workflow: review before saving');durableInlineSeen=true;
           }
           res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(plan)}}]}));return;
         }
@@ -841,7 +843,7 @@ let context, page, optionsPage, cdpSession, fixtureBase;
   await command('task:clear');
   assert.equal((await command('task:submit',{goal:'Durable smoke recall'})).ok,true);
   await poll(async()=>((await command('task:get')).value?.status)==='completed','model recalls durable note across tasks',10000);
-  assert.ok((await command('task:get')).value.results.some(r=>r.action==='site_memory_read'&&r.result.note.text.includes('Verified workflow')));
+  assert.equal(durableInlineSeen,true);assert.equal((await command('task:get')).value.results.some(r=>r.action==='site_memory_read'),false);
   await optionsPage.locator('#management').evaluate(el=>el.open=true);
   await optionsPage.locator('#tabs-refresh').click();
   await optionsPage.locator('#managed-tab').selectOption(String(tabId));
