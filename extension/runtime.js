@@ -236,8 +236,13 @@
         const check=task.check;
         if(!check?.expected?.length||!check.expected.every(condition=>condition.kind==='url_equals'||condition.kind==='url_changed'&&typeof condition.beforeURL==='string')||check.tabId!==undefined&&check.tabId!==task.tabId){await scopePause(task,'origin_verification','原站点操作尚未核实，不能在新站点核对旧 DOM 条件；请回到原站点检查。');return null;}
         const evaluated=G.evaluate(check.expected,{url:tab.url,page:{elements:[],regions:[]}});
-        if(evaluated.status!=='success'){await scopePause(task,'origin_verification','导航目标尚未核实（可能发生重定向），任务暂停；未读取新站点或重发导航。');return null;}
-        proof=T.result({...evaluated,scope:'page',operationId:check.operationId,dispatch:check.dispatch||'unknown',code:'CONDITIONS_MATCH',recovery:'observe'});
+        // Short links and login gates redirect within the requested origin; that lands where the model asked to go,
+        // so it is adopted. A redirect to any other origin still pauses, and resuming cannot bypass it.
+        const redirected=evaluated.status!=='success'&&check.expected.every(condition=>condition.kind==='url_equals'&&new URL(condition.value).origin===origin);
+        if(evaluated.status!=='success'&&!redirected){await scopePause(task,'origin_verification','导航被重定向到请求以外的网站，任务暂停；未读取新站点或重发导航。请回到原站点继续，或在新站点开始新对话。');return null;}
+        proof=T.result(redirected
+          ?{status:'success',scope:'page',operationId:check.operationId,dispatch:check.dispatch||'unknown',code:'NAVIGATION_REDIRECTED',observed:{url:tab.url.slice(0,2000)},recovery:'observe',message:'导航在目标网站内重定向到另一地址；已按实际页面重新观察，不重发导航'}
+          :{...evaluated,scope:'page',operationId:check.operationId,dispatch:check.dispatch||'unknown',code:'CONDITIONS_MATCH',recovery:'observe'});
       }
       return serial(task.tabId,async()=>{
         const current=await store.get(task.tabId);if(current?.token!==task.token)return null;

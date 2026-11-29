@@ -970,6 +970,17 @@ test('stopping browser planning drops late model navigation',async()=>{
  await f.runtime.start(1,'Open site');const job=f.runtime.tick(1);while(!resolve)await new Promise(r=>setImmediate(r));await f.runtime.stop(1);assert.equal(signal.aborted,true);resolve({text:JSON.stringify({action:'navigate',value:'https://example.test/',reply:'Open'})});await job;assert.equal((await f.runtime.get(1)).status,'stopped');assert.equal(f.executed.length,0);
 });
 
+test('cross-origin navigate adopts a redirect within the requested origin but pauses on one to another origin',async()=>{
+ const f=crossFixture({model:async data=>({text:JSON.stringify(data.page.url.startsWith('https://a.test')?{action:'navigate',value:'https://b.test/su/short',reply:'Open short link'}:{action:'done',reply:'Landed'})}),tools:{async execute(id,pending){f.dispatches.push(pending);f.state.url='https://b.test/jobs/136226?code=x#/list';return {version:2,status:'unknown',dispatch:'sent',code:'NAVIGATION_DISPATCHED',navigation:true};}}});
+ await f.runtime.start(1,'Open');await f.runtime.tick(1);await f.runtime.tick(1);
+ let t=await f.store.get(1);assert.equal(t.origin,'https://b.test');assert.equal(t.status,'running');assert.ok(JSON.stringify(f.raw).includes('NAVIGATION_REDIRECTED'));
+ await f.runtime.tick(1);assert.equal((await f.store.get(1)).status,'completed');assert.equal(f.dispatches.length,1);assert.deepEqual(f.reads,['https://a.test/start','https://b.test/jobs/136226?code=x#/list']);
+ const g=crossFixture({model:async()=>({text:JSON.stringify({action:'navigate',value:'https://b.test/su/short',reply:'Open short link'})}),tools:{async execute(id,pending){g.dispatches.push(pending);g.state.url='https://c.test/landing';return {version:2,status:'unknown',dispatch:'sent',code:'NAVIGATION_DISPATCHED',navigation:true};}}});
+ await g.runtime.start(1,'Open');await g.runtime.tick(1);await g.runtime.tick(1);
+ t=await g.store.get(1);assert.equal(t.reason,'origin_verification');assert.equal(t.origin,'https://a.test');
+ await assert.rejects(()=>g.runtime.resume(1));t=await g.store.get(1);assert.equal(t.origin,'https://a.test');assert.equal(t.status,'paused');assert.deepEqual(g.reads,['https://a.test/start']);assert.equal(g.dispatches.length,1);
+});
+
 test('internal tab navigates immediately with existing browser permission',async()=>{
  const f=crossFixture({model:async()=>({text:JSON.stringify({action:'navigate',value:'https://b.test/next',reply:'Open site'})})});
  f.state.url='chrome://newtab/';await f.runtime.start(1,'Open site');await f.runtime.tick(1);

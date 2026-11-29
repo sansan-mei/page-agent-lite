@@ -150,7 +150,7 @@ pending 是执行所需的完整待执行记录（真实输入的带 `inputKind`
 
 每次 turn 先读浏览器 URL。来源变化时 `adoptOrigin` 校验主机权限；通过核对后自动记录目标来源，不要求预先加入任务：
 
-- 原操作只有 URL 条件且实际 URL 满足：只读核对后切换。无条件的 executing、旧 DOM 条件或未预期重定向：暂停并保留 check/deadline/dispatch，不在新站点评估旧字段。
+- 原操作只有 URL 条件且实际 URL 满足：只读核对后切换。`navigate` 的 `url_equals` 未命中但实际 URL 与目标同来源（站内重定向）：记 `NAVIGATION_REDIRECTED` 后切换，不重发导航。无条件的 executing、旧 DOM 条件或重定向到其他来源：暂停并保留 check/deadline/dispatch，不在新站点评估旧字段；继续前须回到原站点。
 - URL 变化或主文档开始加载触发 `navigationChanged`：取消旧模型/摘要请求并轮换 token。此时若无条件的动作仍在 executing 且未跨源（含同一 URL 的表单提交，加载事件不带新 URL），记为 `DOCUMENT_CHANGED` unknown 结果并回到 observe，不暂停、不重放。
 - 切换由 `task-store.switchOrigin` 单独发布：新根只保留用户目标与补充、taskId、预算与累计统计、授权目录；结果、摘要、归档、计划、完成条件、笔记读取全部重新开始；只有 `tabTrail`、`handoffs`、`progress`、`tabHops` 原样保留（见 [多标签执行](#多标签执行)）。旧来源内容存入只读来源分区，模型看不到；返回旧来源也不恢复，只恢复该来源的未确定点击约束。
 
