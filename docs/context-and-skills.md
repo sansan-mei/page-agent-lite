@@ -38,11 +38,11 @@ auto 回退：回复只有文本但文本本身是严格 JSON 动作时，本轮
 
 ## 记忆
 
-两层长期记忆和技能都只在每轮提供目录，正文由模型用工具按需读取；工具由后台执行，不经网页，但每次请求仍计一轮。已确定需要的 2–8 条独立读取可用 `read_references` 合为一次模型请求；逐条结果、错误与失效规则不变，不合并依赖前项结果才能选择的读取，也不额外读取无关笔记。
+两层长期记忆和技能每轮提供目录，正文由模型用工具按需读取；例外：当前网站笔记正文合计 ≤ 2000 字符（`SITE_NOTES_INLINE_CHARS`）时，`siteMemoryIndex` 每项直接带 `text`。工具由后台执行，不经网页，但每次请求仍计一轮。已确定需要的 2–8 条独立读取可用 `read_references` 合为一次模型请求；逐条结果、错误与失效规则不变，不合并依赖前项结果才能选择的读取，也不额外读取无关笔记。
 
 | 层 | 工具 | 目录 | 存储与范围 | 容量 |
 |---|---|---|---|---|
-| 网站 | `site_memory` + op=read/write/delete/clear | `siteMemoryIndex`（id、updatedAt、source） | IndexedDB，按完整 origin，跨任务/标签/重启 | 32 条/64000 字符，单条 2000 |
+| 网站 | `site_memory` + op=read/write/delete/clear | `siteMemoryIndex`（id、updatedAt、source；合计 ≤ 2000 字符时含 text） | IndexedDB，按完整 origin，跨任务/标签/重启 | 32 条/64000 字符，单条 2000 |
 | 全局 | `global_memory` + op=read/write/delete/clear | `globalMemoryIndex` | IndexedDB 单一 global 记录 | 同网站 |
 | 技能 | 只有 `skill_read` | `skillIndex`（id、description、sites；本站 → 通用 → 其他网站排序） | IndexedDB `skillLibrary`，所有网站共用一个库 | 32 个/96000 字符，说明 200、步骤 4000、sites ≤ 8 |
 

@@ -319,15 +319,24 @@ function durableFixture(){
  }};
 }
 
-test('durable notes share exact origin across tabs and tasks, index omits bodies and read is explicit',async()=>{
+test('durable notes share exact origin across tabs and tasks, a small site notebook is inlined',async()=>{
  const siteMemory=durableFixture();let payload,calls=0;
  const f=fixture({siteMemory,model:async text=>{payload=JSON.parse(text);return {text:JSON.stringify(++calls===1?{reply:'save',action:'site_memory_write',id:'workflow',value:'verified site procedure'}:calls===2?{reply:'read',action:'site_memory_read',id:'workflow'}:{reply:'done',action:'done'})};}});
  await f.runtime.start(1,'任务');await f.runtime.tick(1);assert.equal((await f.runtime.getSiteMemory(1)).notes[0].text,'verified site procedure');
  await f.runtime.finish(1);await f.runtime.start(2,'another task');await f.runtime.tick(2);
- assert.deepEqual(payload.siteMemoryIndex,[{id:'workflow',updatedAt:1,source:'model'}]);assert.ok(!JSON.stringify(payload).includes('verified site procedure'));
+ assert.deepEqual(payload.siteMemoryIndex,[{id:'workflow',updatedAt:1,source:'model',text:'verified site procedure'}]);
  assert.equal((await f.runtime.get(2)).results.at(-1).result.note.text,'verified site procedure');
  await f.runtime.remove(1);assert.equal((await siteMemory.read('https://example.test')).notes.length,1);
  assert.equal((await siteMemory.read('https://sub.example.test')).notes.length,0);
+});
+
+test('a site notebook over the inline budget stays an id-only index',async()=>{
+ const siteMemory=durableFixture();let payload;
+ await siteMemory.change('https://example.test',{action:'write',id:'a',text:'x'.repeat(1500),source:'user',expectedVersion:0});
+ await siteMemory.change('https://example.test',{action:'write',id:'b',text:'y'.repeat(1500),source:'user',expectedVersion:1});
+ const f=fixture({siteMemory,model:async text=>{payload=JSON.parse(text);return {text:JSON.stringify({reply:'done',action:'done'})};}});
+ await f.runtime.start(1,'任务');await f.runtime.tick(1);
+ assert.deepEqual(payload.siteMemoryIndex,[{id:'a',updatedAt:1,source:'user'},{id:'b',updatedAt:1,source:'user'}]);
 });
 
 test('grouped model tools: site_memory op write/read run the registry actions and results come back in the grouped form',async()=>{

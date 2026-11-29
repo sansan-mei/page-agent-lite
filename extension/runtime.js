@@ -46,6 +46,7 @@
   function createRuntime({store, tools, siteMemory=null, globalMemory=null, model, summarize, review=null, skills=null, identity=async()=>null, protocol=async()=>'json', scriptAccess=async()=>({permission:false,api:false,available:false}), images=null, preferences, schedule, cancelSchedule, uuid = () => crypto.randomUUID(), now = () => Date.now(), recognitionBackoff=1000}) {
     let globalEpoch=0,globalEditing=false,globalEditQueue=Promise.resolve();
     const PLAN_RETRIES=2; // consecutive INVALID_PLAN results returned to the model before pausing
+    const SITE_NOTES_INLINE_CHARS=2000;
     const locks=new Map(),bindingLocks=new Map(),jobs=new Map(),controllers=new Map(),controllerTasks=new Map(),detachedReviews=new Set();
     // Detach the task's debugger session (if any) whenever the tab stops being actively driven.
     const releaseInput=tabId=>Promise.resolve(tools.releaseInput?.(tabId)).catch(()=>false);
@@ -688,7 +689,9 @@
           if(!task||!await live())return;
         }
         const globalMemoryIndex=shared.notes.map(n=>({id:n.id,updatedAt:n.updatedAt,source:n.source}));
-        const siteMemoryIndex=durable.notes.map(n=>({id:n.id,updatedAt:n.updatedAt,source:n.source}));
+        // A small site notebook is inlined so the model needs no extra read rounds; larger ones stay an id index.
+        const inlineSite=durable.notes.reduce((sum,n)=>sum+(n.text?.length||0),0)<=SITE_NOTES_INLINE_CHARS;
+        const siteMemoryIndex=durable.notes.map(n=>({id:n.id,updatedAt:n.updatedAt,source:n.source,...(inlineSite?{text:n.text}:{})}));
         const skillIndex=skills?P.skillIndex((await skills.read(null).catch(()=>({notes:[]}))).notes,task.origin):[];
         const modelIdentity=await identity(),modelProtocol=await protocol();
         const scriptState=task.origin==='browser'?{permission:false,api:false,available:false}:await scriptAccess().catch(()=>({permission:false,api:false,available:false}));
