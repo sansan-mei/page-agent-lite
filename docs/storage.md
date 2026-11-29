@@ -2,6 +2,8 @@
 
 ## 存储位置
 
+侧栏在 session `panelConversation:<windowId>` 保存当前对话的 `{tabId, taskId}` 指针，关闭侧栏再打开时核对身份后恢复；不保存正文，不跨浏览器重启。
+
 | 位置 | 内容 | 生命周期 |
 |---|---|---|
 | local `config` | 接口格式 `apiFormat`（openai/anthropic，缺省 openai）、API 地址、模型、密钥、语言、思考强度、工具调用协议 `toolMode`（auto/native/json，缺省 auto）、可选识别模型 `recognition`（`{model}` 沿用主模型地址、格式与密钥，或 `{apiFormat, endpoint, key, model}`；模型留空不保存） | 本机保留，不同步 |
@@ -54,6 +56,7 @@
 | attachments | 附图元数据 `[{id, type, width, height, size, time, text?, failed?, error?}]`（≤ 4），text 为识别文字（≤ 2000 字符）；不含图片数据；来源切换保留 |
 | lastView | 最新一次 `view_image` 视口截图的坐标空间（无图片数据），供 `click_point` 换算，点击一次后清空；见 [坐标点击](browser-tools.md#坐标点击) |
 | shots | 待发的 `view_image` 截图 `[{id, source, question?, url, origin, time}]`（最新 3 张）；不含图片数据；来源切换时丢弃，见 [附图](context-and-skills.md#附图) |
+| browserWide | 对话可按需采用已有主机权限的空闲网页；来源切换保留，见 [运行器](agent-runtime.md#多标签执行) |
 | goalMode | 目标模式开关，见 [任务运行器](agent-runtime.md#目标模式)；来源切换保留 |
 | tabTrail / handoffs / tabHops | 标签切换轨迹（≤ 12）、模型交接笔记（最近 3 条，各 ≤ 2000 字符）、连续切换计数，见 [多标签执行](agent-runtime.md#多标签执行)；来源切换保留 |
 | status、reason、phase、steps、prefs、retries | 运行状态与累计轮数 |
@@ -118,7 +121,7 @@ session 多键写入不是事务，所以归属变更（新建/替换、范围�
 
 ## 任务附图
 
-`createAttachmentStore()`（`site-memory.js`）是 `attachments` 的唯一读写入口。侧栏直接写草稿（`put`：只收 JPEG/PNG/WebP/GIF 的 base64 data URL，≤ 400 万字符，草稿 ≤ 16 张）和删除自己的草稿（`discard` 只删未绑定的）；后台在 `task:submit` 时 `claim` 绑定到任务（缺失或属于其他任务则整次提交失败），请求时按 id 读出，结束/清空时 `removeTask`，启动与新建任务时 `prune`。截图由后台 `putShot`（只收 JPEG data URL，≤ 400 万字符，直接绑定任务）写入，`removeShots(taskId, keep)` 删除该任务除 keep 外的截图。session 任务记录只存元数据和识别文字。
+`createAttachmentStore()`（`site-memory.js`）是 `attachments` 的唯一读写入口。侧栏直接写草稿（`put`：只收 JPEG/PNG/WebP/GIF 的 base64 data URL，≤ 400 万字符，草稿 ≤ 16 张）和删除自己的草稿（`discard` 只删未绑定的）；后台在 `task:submit` 时 `claim` 绑定到任务（缺失或属于其他任务则整次提交失败），请求时按 id 读出，结束/清空时 `removeTask`，启动与新建任务时 `prune`。截图由后台 `putShot`（只收 JPEG data URL，≤ 400 万字符，直接绑定任务）写入，`removeShots(taskId, keep)` 删除该任务除 keep 外的截图。session 任务记录只存元数据和识别文字；侧栏另将压缩 JPEG 副本写入 `taskFiles:`，供受控上传，沿用原文件限额与清理。
 
 ## 侧栏主图
 

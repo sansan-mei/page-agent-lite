@@ -535,9 +535,10 @@
           task.question=null;task.helpAttempts=0;task.tabHops=0;task.readsFrom=Date.now();task.verificationRecoveries=0;task.status='running';task.phase='observe';task.pending=null;task.reason=null;task.retries=0;task.prefs=prefs;
           if(wasCompleted)task.steps=0;
           if(typeof options.goalMode==='boolean')task.goalMode=options.goalMode;
+          if(options.browserWide===true)task.browserWide=true;
           event(task,withImages('你（补充指令）：'+text.trim(),attached));
         }else{
-          const fresh={version:2,taskId:uuid(),token:uuid(),tabId,origin:originOf(page),allowedOrigins:originOf(page)==='browser'?[]:[originOf(page)],goal:text.trim(),instructions:[],goalMode:options.goalMode===true,status:'running',phase:'observe',steps:0,prefs,results:[],events:[],pending:null,retries:0};
+          const fresh={version:2,taskId:uuid(),token:uuid(),tabId,origin:originOf(page),allowedOrigins:originOf(page)==='browser'?[]:[originOf(page)],goal:text.trim(),instructions:[],browserWide:options.browserWide===true,goalMode:options.goalMode===true,status:'running',phase:'observe',steps:0,prefs,results:[],events:[],pending:null,retries:0};
           const attached=await attach(fresh,options.attachments);
           await attachFiles(fresh,options.files);
           controllerForTab(tabId)?.abort();
@@ -1295,6 +1296,21 @@
     async function requestTabAccess(task,plan,call){
       const checked=await candidateTab(task,plan.id);
       if(checked.code)return tabReject(task,call,plan,checked.code,checked.message);
+      if(task.browserWide&&await tools.hasOriginAccess(checked.view.origin)){
+        if(await hopLimit(task))return;
+        let joined;
+        try{joined=await serial(task.tabId,async()=>{
+          const current=await store.get(task.tabId);
+          if(current?.token!==task.token||current.status!=='running')return null;
+          return store.changeMembers(task.tabId,{taskId:task.taskId,action:'join',memberTabId:checked.candidate.tabId,updatedAt:now()});
+        });}
+        catch(error){return tabReject(task,call,plan,error.code||'TAB_JOIN_FAILED',error.message);}
+        if(!joined)return;
+        const outcome=T.result({status:'success',dispatch:'not_sent',scope:'dispatch',code:'TAB_SWITCHED',recovery:'observe',message:'已切换到获授权的网页，重新观察'});
+        const moved=await switchTo(joined,checked.candidate.tabId,{...call,action:'tab_switch',outcome,result:outcome.message});
+        if(moved){await tools.clearPointer?.(task.tabId);await releaseInput(task.tabId);schedule(checked.candidate.tabId);}
+        return moved;
+      }
       const saved=await update(task.tabId,task.token,t=>{t.status='paused';t.reason='tab_access';t.phase='observe';t.pending=null;t.check=null;t.nextObservation=null;
         t.tabRequest={id:uuid(),tabRef:plan.id,tabId:checked.candidate.tabId,url:checked.candidate.url,origin:checked.view.origin,title:checked.view.title,text:plan.reply,plan,time:call.time};
         event(t,'请求读取标签页：'+(checked.view.title||checked.view.origin)+'，等待你在侧栏确认');});

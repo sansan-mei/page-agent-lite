@@ -1,8 +1,8 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {parseHTML}=require('linkedom');const {runUi}=require('./i18n-helper.js');
 const flush=()=>new Promise(r=>setImmediate(r));
-async function fixture(granted,hook=()=>undefined,management=false,contains=async()=>false,extraGlobals={},activeTab={id:9,url:'https://example.test/task',title:'Homework'}){
+async function fixture(granted,hook=()=>undefined,management=false,contains=async()=>false,extraGlobals={},activeTab={id:9,url:'https://example.test/task',title:'Homework'},panelSession=undefined){
  const {document,window}=parseHTML(fs.readFileSync(management?'extension/options.html':'extension/sidepanel.html','utf8'));
- const calls=[];let updated,added,removed,storageChanged,activated;const chrome={tabs:{async query(){return [activeTab];},onRemoved:{addListener(){}},onActivated:{addListener(fn){activated=fn;}},onUpdated:{addListener(fn){updated=fn;}}},permissions:{contains,onAdded:{addListener(fn){added=fn;}},onRemoved:{addListener(fn){removed=fn;}},request(p){calls.push(['permission',p]);return Promise.resolve(granted);}},runtime:{async sendMessage(m){calls.push(['message',m]);const result=hook(m);if(result!==undefined)return await result;return {ok:true,value:m.type==='task:get'?null:{connected:true}};},async openOptionsPage(){}},storage:{onChanged:{addListener(fn){storageChanged=fn;}}}};
+ const calls=[];let updated,added,removed,storageChanged,activated;const chrome={tabs:{async query(){return [activeTab];},onRemoved:{addListener(){}},onActivated:{addListener(fn){activated=fn;}},onUpdated:{addListener(fn){updated=fn;}}},permissions:{contains,onAdded:{addListener(fn){added=fn;}},onRemoved:{addListener(fn){removed=fn;}},request(p){calls.push(['permission',p]);return Promise.resolve(granted);}},runtime:{async sendMessage(m){calls.push(['message',m]);const result=hook(m);if(result!==undefined)return await result;return {ok:true,value:m.type==='task:get'?null:{connected:true}};},async openOptionsPage(){}},storage:{session:panelSession,onChanged:{addListener(fn){storageChanged=fn;}}}};
  runUi(management?'extension/management.js':'extension/sidepanel.js',{chrome,document,window,URL,Date,...extraGlobals});await flush();
  return {document,window,calls,updated,added,removed,storageChanged,async activate(tab){activeTab=tab;activated();await flush();}};
 }
@@ -424,7 +424,7 @@ test('internal tabs accept conversation and tab switching preserves the executin
  const task={taskId:'browser-chat',origin:'browser',goal:'Open site',status:'paused',reason:'browser_target',browserTarget:'https://example.test/',scopeRevision:1,allowedOrigins:[],steps:1,prefs:{maxSteps:50},events:[],results:[]};
  const f=await fixture(true,m=>m.type==='task:get'?{ok:true,value:task}:m.type==='task:submit'?{ok:true,value:task}:undefined,false,async()=>false,{}, {id:9,url:'chrome://newtab/'});
  const d=f.document;assert.equal(d.getElementById('start').disabled,false);assert.equal(d.getElementById('target').parentElement.hidden,true);assert.equal(d.getElementById('status').textContent,'');assert.equal(d.getElementById('browser-target').hidden,false);
- await f.activate({id:10,url:'https://other.test/'});assert.equal(d.getElementById('goal').textContent,'Open site');assert.equal(d.getElementById('use-current').hidden,false);
+ await f.activate({id:10,url:'https://other.test/'});assert.equal(d.getElementById('goal').textContent,'Open site');assert.equal(d.getElementById('use-current').hidden,true);
  d.getElementById('instruction').value='Continue';d.getElementById('chat').dispatchEvent(new f.window.Event('submit',{cancelable:true}));await flush();assert.equal(f.calls.find(c=>c[1]?.type==='task:submit')[1].tabId,9);
 });
 
@@ -564,4 +564,29 @@ test('sent image thumbnails are visible without expanding a disclosure',async()=
  assert.equal(f.document.getElementById('task-images').hidden,false);
  assert.equal(f.document.querySelector('#task-images-preview img').src,'data:image/jpeg;base64,QQ==');
 
+});
+
+
+test('one image draft supplies both a visible preview and an uploadable file',async()=>{
+ const stored=[];let submitted;
+ const imageApi={PER_TASK:4,check:()=>null,newId:()=> 'img_dual',compress:async()=>({data:'data:image/jpeg;base64,QQ==',width:1,height:1,size:1}),store:()=>({put:async()=>{},discard:async()=>{}})};
+ const uploadApi={createStore:()=>({putDraft:async file=>{stored.push(file);return file;}})};
+ const f=await fixture(true,m=>{if(m.type==='task:submit'){submitted=m;return {ok:true,value:null};}},false,async()=>false,{PageAgentAttachments:imageApi,PageAgentUploadFiles:uploadApi});
+ const input=f.document.getElementById('image-file');Object.defineProperty(input,'files',{value:[{type:'image/png',size:1,name:'clipboard.png'}]});
+ input.dispatchEvent(new f.window.Event('change'));await flush();await flush();
+ assert.equal(stored.length,1);assert.equal(stored[0].type,'image/jpeg');assert.equal(stored[0].data,'QQ==');
+ assert.equal(f.document.querySelectorAll('#drafts img').length,1);
+ f.document.getElementById('instruction').value='Upload this';f.document.getElementById('chat').dispatchEvent(new f.window.Event('submit',{cancelable:true}));await flush();
+ assert.deepEqual(Array.from(submitted.attachments),['img_dual']);assert.deepEqual(Array.from(submitted.files),['file_img_dual']);assert.equal(submitted.browserWide,true);
+});
+
+
+test('reopening the panel restores its conversation even on another foreground tab',async()=>{
+ const task={taskId:'persisted',tabId:9,origin:'https://example.test',goal:'Original conversation',browserWide:true,status:'paused',steps:0,prefs:{maxSteps:100},events:[],results:[]};
+ const values={'panelConversation:1':{tabId:9,taskId:'persisted'}};
+ const session={async get(key){return {[key]:values[key]};},async set(items){Object.assign(values,items);}};
+ const f=await fixture(true,m=>m.type==='task:get'||m.type==='task:submit'?{ok:true,value:task}:undefined,false,async()=>true,{}, {id:10,windowId:1,url:'https://other.test/',title:'Another page'},session);
+ await flush();assert.equal(f.document.getElementById('goal').textContent,task.goal);
+ f.document.getElementById('instruction').value='Continue';f.document.getElementById('chat').dispatchEvent(new f.window.Event('submit',{cancelable:true}));await flush();
+ assert.equal(f.calls.find(c=>c[1]?.type==='task:submit')[1].tabId,9);
 });

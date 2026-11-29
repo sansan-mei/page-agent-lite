@@ -190,7 +190,8 @@ pending 是执行所需的完整待执行记录（真实输入的带 `inputKind`
 
 - 模型输入：成员多于 1 个时附 `tabs`（仅本任务仍打开的成员：tabRef、kind、active、origin、≤ 80 字符标题），放在 page 前；标题按不可信网页数据处理。
 - 其他标签：每轮附 `otherTabs`（`listTabs` 中不属于任何任务的 HTTP/HTTPS 标签，≤ 20：`open1`…、origin、≤ 80 字符标题），不含 tabId、URL 和正文；映射写入 `tabCandidates` 后才请求模型。
-- `tab_switch` 到 `openN`：核对映射存在、标签仍打开且 URL 未变、为 HTTP/HTTPS、未被占用、成员未满 8 个（`TAB_NOT_LISTED` / `TAB_CLOSED` / `TAB_CHANGED` / `UNSUPPORTED_PAGE` / `TAB_OWNED` / `TAB_LIMIT`），通过后暂停为 `tab_access`（`tabRequest`），不读取目标。侧栏 `task:tab-access` → `runtime.tabAccess`：允许时重新核对，`changeMembers` join（user_joined）后 `switchTo`；拒绝记 `TAB_ACCESS_DENIED` 并重新规划。`resume` 在待确认时拒绝；停止、接管、补充指令使请求失效。
+- 侧栏新建或补充任务带 `browserWide=true`：候选标签通过下述检查且已有主机权限时，自动 join 并切换，无须侧栏逐标签批准；缺少权限及旧任务仍走批准流程。来源切换保留此字段；其他任务占用与串行执行边界不变。
+- `tab_switch` 到 `openN`：核对映射存在、标签仍打开且 URL 未变、为 HTTP/HTTPS、未被占用、成员未满 8 个（`TAB_NOT_LISTED` / `TAB_CLOSED` / `TAB_CHANGED` / `UNSUPPORTED_PAGE` / `TAB_OWNED` / `TAB_LIMIT`），需要批准时暂停为 `tab_access`（`tabRequest`），不读取目标。侧栏 `task:tab-access` → `runtime.tabAccess`：允许时重新核对，`changeMembers` join（user_joined）后 `switchTo`；拒绝记 `TAB_ACCESS_DENIED` 并重新规划。`resume` 在待确认时拒绝；停止、接管、补充指令使请求失效。
 - `tab_switch`：tabRef 必须在目录中、不是当前执行标签、浏览器确认仍打开且为 HTTP/HTTPS，否则返回 not_sent 错误结果（`TAB_NOT_MEMBER` / `TAB_ALREADY_ACTIVE` / `TAB_CLOSED` / `UNSUPPORTED_PAGE`）交给模型重新规划。通过后在队列内 abort 旧请求，`store.switchTab` 轮换 token 与 scopeRevision，清 pending/check/读取范围，不重置轮数，不激活浏览器前台。迟到回复因 token 与 binding 均已变化而丢弃。
 - 切换轨迹与交接：`switchTo`（tab_switch、侧栏允许后的切换、tab_open）在任务记录追加 `tabTrail`（≤ 12 条 `{action, from, fromOrigin, to, time}`），计划带 `handoff`（≤ 2000 字符，只允许 tab_switch/tab_open）时追加到 `handoffs`（最近 3 条 `{from, origin, text, time}`）。两者经 switchTab/switchOrigin 保留并作为模型输入，交接笔记是模型自己写的不可信数据。
 - 防循环：`tabHops` 每次切换 +1，网页动作结果写回、继续、补充指令、回答选择时清零；达到上限（6，目标模式 10）时 tab_switch 到成员或 tab_open 不执行，暂停为 `no_progress`。请求读取 `openN` 由用户确认，不受限。

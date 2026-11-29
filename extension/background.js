@@ -191,7 +191,7 @@ chrome.runtime.onMessage.addListener((m,s,respond)=>{
       if(m.type==='task:site-memory-change')return runtime.editSiteMemory(m.tabId,{origin:m.origin,action:m.action,id:m.id,text:m.text,expectedVersion:m.expectedVersion});
       if(m.type==='task:connect'){await tools.inject(m.tabId);return {connected:true};}
       if(m.type==='task:start'||m.type==='task:submit'){
-        const submitOptions={...(typeof m.goalMode==='boolean'?{goalMode:m.goalMode}:{}),...(m.attachments!==undefined?{attachments:m.attachments}:{}),...(m.files!==undefined?{files:m.files}:{})};
+        const submitOptions={...(m.browserWide===true?{browserWide:true}:{}),...(typeof m.goalMode==='boolean'?{goalMode:m.goalMode}:{}),...(m.attachments!==undefined?{attachments:m.attachments}:{}),...(m.files!==undefined?{files:m.files}:{})};
         return Object.keys(submitOptions).length?runtime.submit(m.tabId,m.goal,submitOptions):runtime.submit(m.tabId,m.goal);
       }
       if(m.type==='task:goal-mode'){

@@ -2,6 +2,7 @@
 (() => {
   const $=id=>document.getElementById(id),t=PageAgentI18n.t;
   let tabId=null,task=null,busy=false,selection=0,tabOrigin=null,composing=false,historyOpen=false,historyTask=null,historyIndex=[],historyRequest=0,listScroll=0;
+  let conversationKey=null,rememberedConversation='';
   let permissionCheck=0,taskRefresh=0,scopePending=false,refreshAfterAction=false,goalMode=false,shownPrompt='';
   const ongoingTask=()=>!!task&&task.status!=='ended';
   // Goal mode is a persistent local preference: it arms every new task and supplement until toggled off.
@@ -69,6 +70,11 @@
   window.addEventListener('resize',resizeInstruction);
   function render(view=task){
     const current=view;
+    if(Number.isInteger(current?.tabId))tabId=current.tabId;
+    if(conversationKey&&current?.taskId){
+      const saved={tabId,taskId:current.taskId},signature=JSON.stringify(saved);
+      if(signature!==rememberedConversation){rememberedConversation=signature;void chrome.storage.session?.set({[conversationKey]:saved})?.catch(()=>{});}
+    }
     view=historyOpen&&historyTask?historyTask:view;
     // An ended task belongs to history; the new-chat surface has no previous task content.
     if(!historyOpen&&view?.status==='ended')view=null;
@@ -139,7 +145,7 @@
     $('input-grant').hidden=!inputGrant;$('input-grant-text').textContent=inputGrant?t('spInputGrant',inputGrant.origin):'';$('input-revoke').disabled=busy||!inputGrant;
     const editableScope=current&&Number.isSafeInteger(current.scopeRevision)&&!['ended','completed'].includes(current.status);
     if($('task-scope').dataset.taskId!==(current?.taskId||'')){$('task-scope').dataset.taskId=current?.taskId||'';$('scope-status').textContent='';$('member-status').textContent='';$('member-list').replaceChildren();$('member-candidate').replaceChildren();$('member-form').hidden=true;}
-    $('task-scope').hidden=historyOpen||!editableScope;
+    $('task-scope').hidden=historyOpen||!editableScope||current?.browserWide===true;
     $('scope-add').disabled=busy||!editableScope;$('scope-origin').disabled=busy||!editableScope;
     const scopeSignature=JSON.stringify([current?.taskId,current?.scopeRevision,current?.allowedOrigins,current?.rememberedFrameOrigins,busy]);
     if($('scope-origins').dataset.signature!==scopeSignature){
@@ -279,7 +285,7 @@
         const raw=document.createElement('p'),time=document.createElement('time');time.textContent=new Date(e.time).toLocaleTimeString();raw.append(time,document.createTextNode(e.text));$('event-log').prepend(raw);
         const user=e.text.startsWith('你：')||e.text.startsWith('你（补充指令）：');
         const text=user?e.text.replace(/^你(?:（补充指令）)?：/,''):e.text;
-        if((user&&text===task.goal)||text==='任务已开始'||successMessages.has(text))continue;
+        if((user&&text.replace(/（附图 \d+ 张）$/, '').trim()===task.goal)||text==='任务已开始'||successMessages.has(text))continue;
         const role=user?'user':'assistant',message=document.createElement('div'),p=document.createElement('p');message.className='message '+role;
         if(!user&&previousRole!=='assistant'){const label=document.createElement('span');label.className='message-label';label.textContent='Page Agent';message.append(label);}
         p.textContent=text;message.append(p);timeline.append(message);previousRole=role;
@@ -330,9 +336,25 @@
   async function selectTab(useCurrent=false){
     const version=++selection,refreshVersion=++taskRefresh;
     try{
-      const tab=(await chrome.tabs.query({active:true,currentWindow:true}))[0];
+      let tab=(await chrome.tabs.query({active:true,currentWindow:true}))[0];
+      if(!conversationKey&&Number.isInteger(tab?.windowId)){
+        conversationKey='panelConversation:'+tab.windowId;
+        try{
+          const saved=(await chrome.storage.session?.get(conversationKey))?.[conversationKey];
+          if(saved&&Number.isInteger(saved.tabId)){
+            const existing=await send('task:get',{tabId:saved.tabId});
+            if(version!==selection||refreshVersion!==taskRefresh)return;
+            if(existing?.taskId===saved.taskId&&existing.status!=='ended'){
+              tabId=existing.tabId??saved.tabId;task=existing;
+              tabOrigin=existing.origin==='browser'?null:existing.origin;
+              $('target').textContent=tabOrigin||'';$('target').title=tabOrigin||'';
+              render();void refreshPermissions();return;
+            }
+          }
+        }catch{ /* Closed conversations fall back to the current page. */ }
+      }
       if(version!==selection)return;
-      if(!useCurrent&&tabId!==null&&task&&task.status!=='ended'&&tab?.id!==tabId){$('use-current').hidden=false;return;}
+      if(!useCurrent&&tabId!==null&&task&&task.status!=='ended'&&tab?.id!==tabId){$('use-current').hidden=true;return;}
       const nextId=tab?.id??null,nextOrigin=tab?.url&&['http:','https:'].includes(new URL(tab.url).protocol)?new URL(tab.url).origin:null;
       const value=nextId===null?null:await send('task:get',{tabId:nextId});
       if(version!==selection||refreshVersion!==taskRefresh)return;
@@ -433,10 +455,13 @@
   $('members-refresh').addEventListener('click',()=>void loadMembers());
   $('member-form').addEventListener('submit',event=>{event.preventDefault();const id=Number($('member-candidate').value);if(Number.isInteger(id))void editMembers({action:'join',memberTabId:id},t('spMemberJoined'));});
   $('member-list').addEventListener('click',event=>{const ref=event.target.dataset?.tabRef;if(ref)void editMembers({action:'remove',tabRef:ref},t('spMemberRemoved'));});
-  $('chat').addEventListener('submit',e=>{e.preventDefault();const draft=$('instruction').value;if(!draft.trim())return;if(addingFiles){$('status').textContent=t('spFileBusy');return;}if(adding){$('status').textContent=t('spImageBusy');return;}void action('task:submit',{goal:draft.trim(),goalMode:goalOn(),...(fileDrafts.length?{files:fileDrafts.map(f=>f.id)}:{}),...(drafts.length?{attachments:drafts.map(item=>item.id)}:{})},draft);});
+  $('chat').addEventListener('submit',e=>{e.preventDefault();const draft=$('instruction').value;if(!draft.trim())return;if(addingFiles){$('status').textContent=t('spFileBusy');return;}if(adding){$('status').textContent=t('spImageBusy');return;}void action('task:submit',{goal:draft.trim(),browserWide:true,goalMode:goalOn(),...(fileDrafts.length?{files:fileDrafts.map(f=>f.id)}:{}),...(drafts.length?{attachments:drafts.map(item=>item.id)}:{})},draft);});
   const U=globalThis.PageAgentUploadFiles,uploadStore=U?.createStore(chrome);
   let fileDrafts=[],addingFiles=false;
   function renderFileList(id,files,claimed){
+    // Image upload copies are represented by their thumbnail, not a second attachment row.
+    const imageIds=new Set((claimed?[]:drafts).map(image=>'file_'+image.id));
+    files=files.filter(file=>!imageIds.has(file.id));
     const box=$(id);box.hidden=!files.length;box.replaceChildren();
     for(const file of files){
       const li=document.createElement('li'),label=document.createElement('span'),button=document.createElement('button');
@@ -488,11 +513,19 @@
         let image;try{image=await A.compress(file);}catch{$('status').textContent=t('spImageDecode');continue;}
         const id=A.newId();
         try{await A.store().put({id,...image});}catch{$('status').textContent=t('spImageSaveFailed');continue;}
-        drafts.push({id,data:image.data});renderDrafts();
+        let uploadId=null;
+        if(uploadStore){
+          try{
+            const data=image.data.split(',')[1],size=Math.floor(data.length*3/4)-(data.endsWith('==')?2:data.endsWith('=')?1:0);
+            const item=await uploadStore.putDraft({id:'file_'+id,name:'image-'+(drafts.length+1)+'.jpg',type:'image/jpeg',size,lastModified:Date.now(),data});
+            uploadId=item.id;fileDrafts.push(item);
+          }catch{$('status').textContent=t('spFileFailed');await A.store().discard(id);continue;}
+        }
+        drafts.push({id,data:image.data,uploadId});renderDrafts();
       }
     }finally{adding=false;render();}
   }
-  async function discardDraft(id){drafts=drafts.filter(item=>item.id!==id);renderDrafts();try{await A.store().discard(id);}catch{ /* pruned after a day */ }}
+  async function discardDraft(id){const uploadId=drafts.find(item=>item.id===id)?.uploadId;if(uploadId){await uploadStore.removeDraft(uploadId);fileDrafts=fileDrafts.filter(f=>f.id!==uploadId);}drafts=drafts.filter(item=>item.id!==id);renderDrafts();try{await A.store().discard(id);}catch{ /* pruned after a day */ }}
   async function addAttachments(files){
     if(busy||adding||addingFiles||!files.length)return;
     const isImage=file=>file.type.startsWith('image/');
