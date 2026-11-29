@@ -161,15 +161,16 @@ function agentReadOptions(value){
 // A hidden file field needs a unique, local visible anchor in the same document.
 function agentUploadAnchor(n){
  if(n?.localName!=='input'||n.type!=='file'||n.hasAttribute('webkitdirectory')||n.hasAttribute('directory'))return null;
- const doc=n.ownerDocument,allowed=e=>!!e&&agentLive(e)&&!e.closest('[hidden],[aria-hidden="true"],[data-page-agent],input[type="password"],input[type="hidden"]')&&!agentHidden(e,doc.defaultView)&&(!e.getBoundingClientRect||e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0)&&!e.closest('dialog:not([open])');
+ const doc=n.ownerDocument,allowed=(e,requireBox=true)=>!!e&&agentLive(e)&&!e.closest('[hidden],[aria-hidden="true"],[data-page-agent],input[type="password"],input[type="hidden"]')&&!agentHidden(e,doc.defaultView)&&(!requireBox||!e.getBoundingClientRect||e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0)&&!e.closest('dialog:not([open])');
  if(n.parentElement?.closest(agentSensitiveSelector+', [data-page-agent]'))return null;
  if(allowed(n))return n;
  const labels=[...new Set([...(n.labels||[]),...doc.querySelectorAll('label[for]')].filter(l=>l.control===n&&allowed(l)))];
  if(labels.length===1)return labels[0];
  if(labels.length)return null;
  const parent=n.parentElement;
- if(!parent||parent===doc.body||parent===doc.documentElement||!allowed(parent)||parent.querySelectorAll('input[type="file"]').length!==1)return null;
- const buttons=[...parent.querySelectorAll('button,[role="button"]')].filter(allowed);
+ // Custom elements and display:contents wrappers may have no box; the anchor must have one.
+ if(!parent||parent===doc.body||parent===doc.documentElement||!allowed(parent,false)||parent.querySelectorAll('input[type="file"]').length!==1)return null;
+ const buttons=[...parent.querySelectorAll('button,[role="button"]')].filter(e=>allowed(e));
  return buttons.length===1?buttons[0]:null;
 }
 function agentUploadBinding(n){

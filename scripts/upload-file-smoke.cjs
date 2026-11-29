@@ -32,6 +32,28 @@ const path=require('node:path');
   assert.equal(r.stale.code,'STALE');assert.equal(r.replaced.code,'TARGET_CHANGED');assert.equal(r.replaced.result.dispatch,'sent');
   assert.deepEqual(r.events,['plain:input','plain:change','hidden:input','hidden:change','plain:input']);
   assert.ok(!JSON.stringify(r.after).includes('fakepath'));assert.ok(!JSON.stringify(r.after).includes('YWJj'));
+  const boxless=await page.evaluate(async()=>{
+   const host=document.createElement('file-uploader');host.style.display='contents';
+   host.innerHTML='<button aria-label="Upload documents">Upload documents</button><input id="boxless-file" hidden type="file" accept=".json">';document.body.append(host);
+   let clicks=0;host.querySelector('button').onclick=()=>clicks++;
+   const send=m=>new Promise(resolve=>listener(m,{id:'test',url:'chrome-extension://test/background.js'},resolve));
+   const s=(await send({type:'agent:observe'})).value,target=s.page.elements.find(e=>e.type==='file'&&e.label==='Upload documents');
+   if(!target)return {found:false};
+   const result=await send({type:'agent:execute',url:s.url,documentId:s.documentId,snapshotId:s.snapshotId,plan:{action:'upload_file',id:target.id,value:['file_json'],reply:'Upload selected attachment'},uploadFiles:[{id:'file_json',name:'data.json',type:'application/json',size:2,lastModified:1,data:btoa('{}')}]});
+   const text=await host.querySelector('input').files[0]?.text();
+   const excluded=[];
+   for(const html of ['<button>One</button><button>Two</button><input hidden type="file">','<button>One</button><input hidden type="file"><input hidden type="file">']){
+    host.innerHTML=html;const snap=PageAgentCore.agentSnapshot(document);excluded.push(![...snap.nodes.values()].some(ref=>ref.node?.type==='file'&&host.contains(ref.node)));
+   }
+   host.innerHTML='<button>Upload documents</button><input hidden type="file">';
+   const before=(await send({type:'agent:observe'})).value,id=before.page.elements.find(e=>e.type==='file'&&e.label==='Upload documents').id;
+   host.querySelector('button').hidden=true;
+   const stale=await send({type:'agent:execute',url:before.url,documentId:before.documentId,snapshotId:before.snapshotId,plan:{action:'upload_file',id,value:['file_json'],reply:'Stale upload'},uploadFiles:[]});
+   host.remove();return {found:true,result,text,clicks,excluded,stale};
+  });
+  assert.equal(boxless.found,true,'Hidden file input must use the visible button even when its wrapper has no layout box');
+  assert.equal(boxless.result.ok,true);assert.equal(boxless.text,'{}');assert.equal(boxless.clicks,0);
+  assert.deepEqual(boxless.excluded,[true,true]);assert.equal(boxless.stale.code,'STALE');assert.equal(boxless.stale.result.dispatch,'not_sent');
   const frameResult=await page.evaluate(async()=>{
    const f=document.createElement('iframe');f.srcdoc='<label>Frame upload<input type="file" hidden></label>';document.body.append(f);await new Promise(resolve=>f.onload=resolve);
    const send=m=>new Promise(resolve=>listener(m,{id:'test',url:'chrome-extension://test/background.js'},resolve));
