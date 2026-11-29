@@ -81,9 +81,11 @@
       }
     }
     const event = (t, text) => {t.events = recent(t.events.concat({time:Date.now(), text}), 40, 16000);};
-    // A finished task earns one memory review request when it did page work or received user corrections.
+    // A task earns one memory review request (on completion or when its chat is cleared) when it did page work or received user corrections.
     const pageWork=t=>(t.results||[]).concat(...(t.contextArchive||[]).map(a=>a.results||[])).some(r=>C.agentTool(r.action)?.effect==='page'||r.action==='run_script');
-    function markReview(t){t.reviewState=review&&(t.instructions?.length||pageWork(t)||t.contextSummary)&&!(t.prefs?.maxSteps&&t.steps>=t.prefs.maxSteps)?'pending':null;}
+    // The review may run one round past maxSteps: long tasks that used up their budget carry the most experience.
+    const reviewable=t=>!!(review&&(t.instructions?.length||pageWork(t)||t.contextSummary));
+    function markReview(t){t.reviewState=reviewable(t)?'pending':null;}
     const withoutSubgoals=plan=>{if(!plan||!Object.prototype.hasOwnProperty.call(plan,'subgoals'))return plan;const {subgoals,...rest}=plan;return rest;};
     function forgetPlanContext(t){
       t.taskPlan=null;
@@ -1387,19 +1389,19 @@
         }
       });
     }
-    // One extra model request after completion proposes durable notes. It never touches the page,
+    // One extra model request after completion (or when a chat is cleared) proposes durable notes. It never touches the page,
     // is cancelled by any new input, and writes with the versions it read (a conflict stops it).
-    async function reviewTask(tabId,initial){
+    async function reviewTask(tabId,initial,detached=false){
       const {taskId,token}=initial,controller=new AbortController();
-      controllers.set(taskId,controller);controllerTasks.set(tabId,taskId);
+      controllers.set(taskId,controller);if(detached)detachedReviews.add(taskId);else controllerTasks.set(tabId,taskId);
       // A review detached by 「新对话」 keeps running without its task record; CAS versions still guard every write.
       const live=async()=>{if(controller.signal.aborted||globalEditing)return false;if(detachedReviews.has(taskId))return true;const c=await store.get(tabId);return c?.taskId===taskId&&c.token===token&&c.status==='completed';};
       const close=text=>update(tabId,token,t=>{if(t.taskId!==taskId||t.reviewState!=='running')return;t.reviewState='done';if(text)event(t,text);});
       const done=[];
       const label=op=>(op.action==='delete'?'删除':'记住')+(op.scope==='site'?'网站笔记 ':'全局笔记 ')+op.id;
       try{
-        const task=await update(tabId,token,t=>{if(t.taskId===taskId&&t.status==='completed'&&t.reviewState==='pending'){t.reviewState='running';t.steps++;}});
-        if(task?.reviewState!=='running'||!await live())return;
+        const task=detached?initial:await update(tabId,token,t=>{if(t.taskId===taskId&&t.status==='completed'&&t.reviewState==='pending'){t.reviewState='running';t.steps++;}});
+        if(!task||!detached&&task.reviewState!=='running'||!await live())return;
         const site=task.origin!=='browser'&&siteMemory?await siteMemory.read(task.origin):null;
         const shared=globalMemory?await globalMemory.read(null):null;
         const library=skills?await skills.read(null):null;
@@ -1488,14 +1490,19 @@
       });
     }
     async function remove(tabId) {
-      // Clearing a finished chat must not lose its review: users usually start a new chat right after a task ends.
-      const current=await store.get(tabId);
+      // Clearing a chat must not lose its review: users usually start a new chat right after a task ends.
+      const current=await store.get(tabId);let snapshot=null;
       if(current?.status==='completed'&&current.reviewState==='running'&&controllers.has(current.taskId)){
         detachedReviews.add(current.taskId);if(controllerTasks.get(tabId)===current.taskId)controllerTasks.delete(tabId);
         await tools.clearPointer?.(tabId);await releaseInput(tabId);await cancelSchedule(tabId);
-      }else{controllerForTab(tabId)?.abort();await stop(tabId);}
+      }else{
+        controllerForTab(tabId)?.abort();await stop(tabId);
+        // Unfinished, ended, or completed-but-not-yet-reviewed tasks are reviewed once on the way out, detached from the tab.
+        if(current&&current.reviewState!=='done'&&reviewable(current))snapshot=await store.get(tabId);
+      }
       await serial(tabId,()=>store.remove(tabId));
       if(current?.attachments?.length||current?.shots?.length)await images?.remove(current.taskId)?.catch?.(()=>{});
+      if(snapshot)reviewTask(tabId,{...snapshot,status:current.status,reason:current.reason??null},true).catch(()=>{});
     }
     async function recover() {
       // Missing tabs can have closed while the worker was unavailable. Query failure

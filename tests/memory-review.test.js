@@ -22,7 +22,7 @@ function fixture({plans=[{reply:'Click',action:'click',id:'t0'},{reply:'完成',
   const runtime=createRuntime({store,tools,siteMemory,globalMemory,schedule:()=>{},cancelSchedule:async()=>{},uuid:()=>String(++seq),
     preferences:preferences||(async()=>({maxSteps:50})),model:async()=>({text:JSON.stringify(plans[Math.min(turn++,plans.length-1)])}),
     review:review&&(async(text,signal)=>{calls.push(JSON.parse(text));return review(text,signal);})});
-  return {runtime,calls,siteMemory,globalMemory};
+  return {runtime,calls,siteMemory,globalMemory,data};
 }
 const run=async f=>{await f.runtime.start(1,'Save the form');for(let i=0;i<4&&(await f.runtime.get(1)).status!=='completed';i++)await f.runtime.tick(1);};
 const answer=notes=>async()=>({text:JSON.stringify({notes})});
@@ -53,9 +53,44 @@ test('a user correction makes even a no-action task reviewable',async()=>{
   assert.equal(f.calls.length,1);assert.deepEqual(f.calls[0].instructions,['以后都用英文回答']);
 });
 
-test('the review is skipped when the round budget is exhausted',async()=>{
+test('a task that used up its round budget is still reviewed, one round past the cap',async()=>{
   const f=fixture({preferences:async()=>({maxSteps:2}),review:answer([])});await run(f);
-  assert.equal(f.calls.length,0);assert.equal((await f.runtime.get(1)).reviewState,null);
+  const task=await f.runtime.get(1);
+  assert.equal(f.calls.length,1);assert.equal(task.reviewState,'done');assert.equal(task.steps,3);
+});
+
+const settle=async(until)=>{for(let i=0;i<200&&!until();i++)await new Promise(r=>setImmediate(r));};
+
+test('a new chat on an unfinished task reviews it once, detached, with its status and progress',async()=>{
+  let release,signalSeen;const gate=new Promise(r=>{release=r;});
+  const f=fixture({plans:[{reply:'Click',action:'click',id:'t0',progress:'Save is the bottom button; click it once.'},{reply:'Click',action:'click',id:'t0'}],
+    review:async(text,signal)=>{signalSeen=signal;await gate;return {text:JSON.stringify({notes:[{scope:'site',action:'write',id:'partial',text:'Save is the bottom button (partial, task not finished).'}]})};}});
+  await f.runtime.start(1,'Save the form');await f.runtime.tick(1);
+  assert.equal((await f.runtime.get(1)).status,'running');assert.equal(f.calls.length,0,'no review before the chat is cleared');
+  await f.runtime.remove(1);assert.equal(await f.runtime.get(1),null);
+  await settle(()=>signalSeen);
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].status,'running');assert.equal(f.calls[0].progress,'Save is the bottom button; click it once.');
+  assert.ok(f.calls[0].results.some(r=>r.action==='click'));
+  await f.runtime.start(1,'Next task');assert.equal(signalSeen.aborted,false,'a new task on the same tab does not cancel the review');
+  release();
+  await settle(()=>f.siteMemory.data.size);
+  assert.deepEqual((await f.siteMemory.read('https://example.test')).notes.map(n=>n.id),['partial']);
+  assert.equal((await f.runtime.get(1)).goal,'Next task');
+});
+
+test('a new chat does not review again after a finished review, nor a task without page work',async()=>{
+  const done=fixture({review:answer([])});await run(done);assert.equal(done.calls.length,1);
+  await done.runtime.remove(1);await settle(()=>false);assert.equal(done.calls.length,1);
+  const chat=fixture({plans:[{reply:'想一想',action:'wait',value:1000}],review:answer([])});
+  await chat.runtime.start(1,'问个问题');await chat.runtime.remove(1);await settle(()=>false);assert.equal(chat.calls.length,0);
+});
+
+test('a new chat sends a completed task review that had not been sent yet',async()=>{
+  const f=fixture({review:answer([])});await run(f);assert.equal(f.calls.length,1);
+  // A worker restart between marking the review and sending it leaves the record pending.
+  f.data.get(1).reviewState='pending';
+  await f.runtime.remove(1);await settle(()=>f.calls.length>1);
+  assert.equal(f.calls.length,2);assert.equal(f.calls[1].status,'completed');
 });
 
 test('new input during the review cancels it and nothing is written',async()=>{
@@ -110,6 +145,16 @@ test('review input keeps recent results, omits page text and caps note bodies',(
   assert.equal(input.siteNotes[1].text.length,7000);assert.equal(input.siteNotes.at(-1).text,'short');
   const big=JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g'},{version:1,notes:[{id:'a',text:long},{id:'b',text:long},{id:'c',text:long}]},null));
   assert.deepEqual(big.siteNotes[2],{id:'c',text:null,omitted:true});assert.equal(big.globalNotes,null);
+});
+
+test('review input carries run_script code with its result or error, the final status and progress',()=>{
+  const input=JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g',status:'failed',reason:'error',progress:{text:'Find the car via the page root and walk $children.'},results:[
+    {action:'run_script',request:{reply:'r',value:{code:'return walk(root)',world:'MAIN'}},outcome:{status:'success',code:'SCRIPT_RESULT',message:'m',observed:{result:'{"x":1}'}}},
+    {action:'run_script',request:{reply:'r',value:'x'.repeat(3000)},outcome:{status:'error',code:'SCRIPT_ERROR',message:'m',observed:{error:'TypeError: boom'}}}]},null,null));
+  assert.deepEqual([input.status,input.reason,input.progress],['failed','error','Find the car via the page root and walk $children.']);
+  assert.deepEqual([input.results[0].script,input.results[0].returned,input.results[0].code],['return walk(root)','{"x":1}','SCRIPT_RESULT']);
+  assert.equal(input.results[1].error,'TypeError: boom');assert.equal(input.results[1].script.length,1501);
+  assert.equal(JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g'},null,null)).progress,null);
 });
 
 test('parseReview accepts at most two well-formed skill operations with optional sites',()=>{
