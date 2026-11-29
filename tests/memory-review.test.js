@@ -22,7 +22,7 @@ function fixture({plans=[{reply:'Click',action:'click',id:'t0'},{reply:'完成',
   const runtime=createRuntime({store,tools,siteMemory,globalMemory,schedule:()=>{},cancelSchedule:async()=>{},uuid:()=>String(++seq),
     preferences:preferences||(async()=>({maxSteps:50})),model:async()=>({text:JSON.stringify(plans[Math.min(turn++,plans.length-1)])}),
     review:review&&(async(text,signal)=>{calls.push(JSON.parse(text));return review(text,signal);})});
-  return {runtime,calls,siteMemory,globalMemory};
+  return {runtime,calls,siteMemory,globalMemory,data};
 }
 const run=async f=>{await f.runtime.start(1,'Save the form');for(let i=0;i<4&&(await f.runtime.get(1)).status!=='completed';i++)await f.runtime.tick(1);};
 const answer=notes=>async()=>({text:JSON.stringify({notes})});
@@ -53,9 +53,44 @@ test('a user correction makes even a no-action task reviewable',async()=>{
   assert.equal(f.calls.length,1);assert.deepEqual(f.calls[0].instructions,['以后都用英文回答']);
 });
 
-test('the review is skipped when the round budget is exhausted',async()=>{
+test('a task that used up its round budget is still reviewed, one round past the cap',async()=>{
   const f=fixture({preferences:async()=>({maxSteps:2}),review:answer([])});await run(f);
-  assert.equal(f.calls.length,0);assert.equal((await f.runtime.get(1)).reviewState,null);
+  const task=await f.runtime.get(1);
+  assert.equal(f.calls.length,1);assert.equal(task.reviewState,'done');assert.equal(task.steps,3);
+});
+
+const settle=async(until)=>{for(let i=0;i<200&&!until();i++)await new Promise(r=>setImmediate(r));};
+
+test('a new chat on an unfinished task reviews it once, detached, with its status and progress',async()=>{
+  let release,signalSeen;const gate=new Promise(r=>{release=r;});
+  const f=fixture({plans:[{reply:'Click',action:'click',id:'t0',progress:'Save is the bottom button; click it once.'},{reply:'Click',action:'click',id:'t0'}],
+    review:async(text,signal)=>{signalSeen=signal;await gate;return {text:JSON.stringify({notes:[{scope:'site',action:'write',id:'partial',text:'Save is the bottom button (partial, task not finished).'}]})};}});
+  await f.runtime.start(1,'Save the form');await f.runtime.tick(1);
+  assert.equal((await f.runtime.get(1)).status,'running');assert.equal(f.calls.length,0,'no review before the chat is cleared');
+  await f.runtime.remove(1);assert.equal(await f.runtime.get(1),null);
+  await settle(()=>signalSeen);
+  assert.equal(f.calls.length,1);assert.equal(f.calls[0].status,'running');assert.equal(f.calls[0].progress,'Save is the bottom button; click it once.');
+  assert.ok(f.calls[0].results.some(r=>r.action==='click'));
+  await f.runtime.start(1,'Next task');assert.equal(signalSeen.aborted,false,'a new task on the same tab does not cancel the review');
+  release();
+  await settle(()=>f.siteMemory.data.size);
+  assert.deepEqual((await f.siteMemory.read('https://example.test')).notes.map(n=>n.id),['partial']);
+  assert.equal((await f.runtime.get(1)).goal,'Next task');
+});
+
+test('a new chat does not review again after a finished review, nor a task without page work',async()=>{
+  const done=fixture({review:answer([])});await run(done);assert.equal(done.calls.length,1);
+  await done.runtime.remove(1);await settle(()=>false);assert.equal(done.calls.length,1);
+  const chat=fixture({plans:[{reply:'想一想',action:'wait',value:1000}],review:answer([])});
+  await chat.runtime.start(1,'问个问题');await chat.runtime.remove(1);await settle(()=>false);assert.equal(chat.calls.length,0);
+});
+
+test('a new chat sends a completed task review that had not been sent yet',async()=>{
+  const f=fixture({review:answer([])});await run(f);assert.equal(f.calls.length,1);
+  // A worker restart between marking the review and sending it leaves the record pending.
+  f.data.get(1).reviewState='pending';
+  await f.runtime.remove(1);await settle(()=>f.calls.length>1);
+  assert.equal(f.calls.length,2);assert.equal(f.calls[1].status,'completed');
 });
 
 test('new input during the review cancels it and nothing is written',async()=>{
@@ -110,6 +145,16 @@ test('review input keeps recent results, omits page text and caps note bodies',(
   assert.equal(input.siteNotes[1].text.length,7000);assert.equal(input.siteNotes.at(-1).text,'short');
   const big=JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g'},{version:1,notes:[{id:'a',text:long},{id:'b',text:long},{id:'c',text:long}]},null));
   assert.deepEqual(big.siteNotes[2],{id:'c',text:null,omitted:true});assert.equal(big.globalNotes,null);
+});
+
+test('review input carries run_script code with its result or error, the final status and progress',()=>{
+  const input=JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g',status:'failed',reason:'error',progress:{text:'Find the car via the page root and walk $children.'},results:[
+    {action:'run_script',request:{reply:'r',value:{code:'return walk(root)',world:'MAIN'}},outcome:{status:'success',code:'SCRIPT_RESULT',message:'m',observed:{result:'{"x":1}'}}},
+    {action:'run_script',request:{reply:'r',value:'x'.repeat(3000)},outcome:{status:'error',code:'SCRIPT_ERROR',message:'m',observed:{error:'TypeError: boom'}}}]},null,null));
+  assert.deepEqual([input.status,input.reason,input.progress],['failed','error','Find the car via the page root and walk $children.']);
+  assert.deepEqual([input.results[0].script,input.results[0].returned,input.results[0].code],['return walk(root)','{"x":1}','SCRIPT_RESULT']);
+  assert.equal(input.results[1].error,'TypeError: boom');assert.equal(input.results[1].script.length,1501);
+  assert.equal(JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g'},null,null)).progress,null);
 });
 
 test('parseReview accepts at most two well-formed skill operations with optional sites',()=>{
@@ -200,7 +245,7 @@ test('skills live in one cross-site library with description, sites, size and co
   const factory=fakeIndexedDB(),skills=createSiteMemory({factory,scope:'skill',now:()=>5}),notes=createSiteMemory({factory});
   const saved=await skills.change(null,{action:'write',id:'export',description:' Export orders ',sites:['https://a.test','https://a.test'],from:'https://a.test',text:' 1. Open Orders ',expectedVersion:0,source:'model'});
   assert.deepEqual(saved,{scope:'skills',version:1,notes:[{id:'export',description:'Export orders',sites:['https://a.test'],from:'https://a.test',text:'1. Open Orders',source:'model',createdAt:5,updatedAt:5}]});
-  const db=factory.dbs.get('page-agent-memory');assert.equal(db.version,5);assert.ok(db.stores.has('skillLibrary'));assert.ok(!db.stores.has('skills'));
+  const db=factory.dbs.get('page-agent-memory');assert.equal(db.version,6);assert.ok(db.stores.has('skillLibrary'));assert.ok(db.stores.has('attachments'));assert.ok(!db.stores.has('skills'));
   assert.equal((await notes.read('https://a.test')).notes.length,0,'skills do not appear among site notes');
   await assert.rejects(skills.change(null,{action:'write',id:'x',description:'',text:'t',expectedVersion:1}),/技能名称、适用说明或步骤无效/);
   await assert.rejects(skills.change(null,{action:'write',id:'x',description:'d',text:'x'.repeat(4001),expectedVersion:1}),/技能名称/);
@@ -222,4 +267,28 @@ test('upgrading from v4 merges per-origin skills into the library with their ori
   assert.equal(library.version,1);
   assert.deepEqual(library.notes.map(n=>[n.id,n.sites,n.from]),[['login',['https://a.test'],'https://a.test'],['export',['https://b.test'],'https://b.test'],['export_2',['https://a.test'],'https://a.test']]);
   assert.ok(!factory.dbs.get('page-agent-memory').stores.has('skills'));
+});
+
+test('skill usage counts once per task without bumping the library version, and survives rewrites',async()=>{
+  const {createSiteMemory}=require('../extension/site-memory.js');
+  const factory=fakeIndexedDB();let clock=5;const skills=createSiteMemory({factory,scope:'skill',now:()=>clock});
+  await skills.change(null,{action:'write',id:'save',description:'Save a form',text:'1. Click Save',expectedVersion:0,source:'model'});
+  assert.equal(await skills.use('missing'),false);
+  assert.equal(createSiteMemory({factory}).use,undefined,'notes have no usage counter');
+  const plans=[{reply:'read',action:'skill_read',id:'save'},{reply:'again',action:'read_references',value:[{action:'skill_read',id:'save'},{action:'skill_read',id:'missing'}]},{reply:'完成',action:'done'}];
+  const data=new Map();let seq=0,turn=0;
+  const store={async get(id){return structuredClone(data.get(id)||null);},async set(id,t){data.set(id,structuredClone(t));},async remove(id){data.delete(id);},async list(){return [...data.values()].map(t=>structuredClone(t));}};
+  const tools={async tab(id){return {id,url:'https://a.test/1',status:'complete'};},async observe(){return {url:'https://a.test/1',snapshotId:'s',page:{text:'Q',elements:[]}};},async execute(){throw new Error('no page action');}};
+  const runtime=createRuntime({store,tools,siteMemory:memory(),globalMemory:memory(),skills,schedule:()=>{},cancelSchedule:async()=>{},uuid:()=>String(++seq),preferences:async()=>({maxSteps:20}),
+    model:async()=>({text:JSON.stringify(plans[Math.min(turn++,plans.length-1)])})});
+  clock=50;await runtime.start(1,'Save the form');for(let i=0;i<4&&(await runtime.get(1)).status==='running';i++)await runtime.tick(1);
+  assert.equal((await runtime.get(1)).results.filter(r=>r.action==='skill_read'&&r.result?.skill).length,2);
+  let library=await skills.read(null);
+  assert.deepEqual([library.version,library.notes[0].useCount,library.notes[0].lastUsedAt],[1,1,50]);
+  clock=90;await runtime.finish(1);await runtime.start(1,'Save it again');turn=0;for(let i=0;i<4&&(await runtime.get(1)).status==='running';i++)await runtime.tick(1);
+  library=await skills.read(null);assert.deepEqual([library.notes[0].useCount,library.notes[0].lastUsedAt],[2,90]);
+  const rewritten=await skills.change(null,{action:'write',id:'save',description:'Save a form',text:'1. Click Save, then check the toast',expectedVersion:1,source:'model'});
+  assert.deepEqual([rewritten.version,rewritten.notes[0].useCount,rewritten.notes[0].lastUsedAt],[2,2,90]);
+  const review=JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g'},null,null,rewritten));
+  assert.deepEqual([review.skills[0].useCount,review.skills[0].lastUsedAt,review.skills[0].updatedAt],[2,90,90]);assert.equal(typeof review.reviewedAt,'number');
 });

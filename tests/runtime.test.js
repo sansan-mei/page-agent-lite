@@ -284,7 +284,7 @@ test('cached usage anchors pressure without counting cached tokens as free capac
  const anchored=P.pressure(task,'{}','one');assert.equal(anchored.tokens,26000);assert.equal(anchored.source,'api_plus_estimate');assert.ok(anchored.tokens>anchored.trigger);
  assert.equal(P.pressure(task,'{}','two').source,'estimate');
  let seen;const f=fixture({identity:async()=> 'one',model:async()=>({text:'{"reply":"read","action":"observe"}',usage:{promptTokens:26000,cachedTokens:25000},modelIdentity:'one'}),summarize:async text=>{seen=JSON.parse(text);return {text:summaryText};}});
- await f.runtime.start(1,'任务');let t=await f.runtime.get(1);t.results=Array.from({length:20},()=>({action:'observe',result:'small'}));await f.store.set(1,t);
+ await f.runtime.start(1,'任务');let t=await f.runtime.get(1);t.results=Array.from({length:20},(_,i)=>({action:'observe',result:'small '+i}));await f.store.set(1,t);
  await f.runtime.tick(1);assert.equal((await f.runtime.get(1)).contextSummary,undefined);
  await f.runtime.tick(1);assert.ok(seen);assert.equal((await f.runtime.get(1)).contextUsage,null);
 });
@@ -319,15 +319,42 @@ function durableFixture(){
  }};
 }
 
-test('durable notes share exact origin across tabs and tasks, index omits bodies and read is explicit',async()=>{
+test('durable notes share exact origin across tabs and tasks, a small site notebook is inlined',async()=>{
  const siteMemory=durableFixture();let payload,calls=0;
  const f=fixture({siteMemory,model:async text=>{payload=JSON.parse(text);return {text:JSON.stringify(++calls===1?{reply:'save',action:'site_memory_write',id:'workflow',value:'verified site procedure'}:calls===2?{reply:'read',action:'site_memory_read',id:'workflow'}:{reply:'done',action:'done'})};}});
  await f.runtime.start(1,'任务');await f.runtime.tick(1);assert.equal((await f.runtime.getSiteMemory(1)).notes[0].text,'verified site procedure');
  await f.runtime.finish(1);await f.runtime.start(2,'another task');await f.runtime.tick(2);
- assert.deepEqual(payload.siteMemoryIndex,[{id:'workflow',updatedAt:1,source:'model'}]);assert.ok(!JSON.stringify(payload).includes('verified site procedure'));
+ assert.deepEqual(payload.siteMemoryIndex,[{id:'workflow',updatedAt:1,source:'model',text:'verified site procedure'}]);
  assert.equal((await f.runtime.get(2)).results.at(-1).result.note.text,'verified site procedure');
  await f.runtime.remove(1);assert.equal((await siteMemory.read('https://example.test')).notes.length,1);
  assert.equal((await siteMemory.read('https://sub.example.test')).notes.length,0);
+});
+
+test('a site notebook over the inline budget stays an id-only index',async()=>{
+ const siteMemory=durableFixture();let payload;
+ await siteMemory.change('https://example.test',{action:'write',id:'a',text:'x'.repeat(1500),source:'user',expectedVersion:0});
+ await siteMemory.change('https://example.test',{action:'write',id:'b',text:'y'.repeat(1500),source:'user',expectedVersion:1});
+ const f=fixture({siteMemory,model:async text=>{payload=JSON.parse(text);return {text:JSON.stringify({reply:'done',action:'done'})};}});
+ await f.runtime.start(1,'任务');await f.runtime.tick(1);
+ assert.deepEqual(payload.siteMemoryIndex,[{id:'a',updatedAt:1,source:'user'},{id:'b',updatedAt:1,source:'user'}]);
+});
+
+test('grouped model tools: site_memory op write/read run the registry actions and results come back in the grouped form',async()=>{
+ const siteMemory=durableFixture();let payload,calls=0;
+ const f=fixture({siteMemory,model:async text=>{payload=JSON.parse(text);return {text:JSON.stringify(++calls===1?{reply:'save',action:'site_memory',op:'write',id:'workflow',value:'verified site procedure'}:calls===2?{reply:'read',action:'site_memory',op:'read',id:'workflow'}:{reply:'done',action:'done'})};}});
+ await f.runtime.start(1,'任务');await f.runtime.tick(1);assert.equal((await f.runtime.getSiteMemory(1)).notes[0].text,'verified site procedure');
+ await f.runtime.tick(1);const t=await f.runtime.get(1);
+ assert.deepEqual(t.results.map(r=>r.action).filter(a=>a.startsWith('site_memory')),['site_memory_write','site_memory_read'],'stored records keep registry names');
+ assert.equal(t.results.at(-1).result.note.text,'verified site procedure');
+ await f.runtime.tick(1);const shown=payload.results.filter(r=>r.action==='site_memory').map(r=>r.op);
+ assert.deepEqual(shown,['write','read'],'the model sees its own grouped tool names');assert.ok(!JSON.stringify(payload.results).includes('_memory_'),'requests and results use grouped names too');
+});
+
+test('grouped model tools: a bad op is an invalid plan and nothing runs',async()=>{
+ const siteMemory=durableFixture();
+ const f=fixture({siteMemory,model:async()=>({text:JSON.stringify({reply:'save',action:'site_memory',op:'append',id:'workflow',value:'x'})})});
+ await f.runtime.start(1,'任务');await f.runtime.tick(1);
+ assert.equal((await siteMemory.read('https://example.test')).notes.length,0);assert.notEqual((await f.runtime.get(1)).status,'complete');
 });
 
 test('manual durable edit invalidates all same-origin tasks and blocks late writes',async()=>{
@@ -439,6 +466,7 @@ test('blocked model pauses get three replans but essential user decisions pause 
  const f=fixture({model:async()=>({text:JSON.stringify({action:'pause',reply:'入口尚未找到'})})});await f.runtime.start(1,'查找');
  for(let i=0;i<3;i++){await f.runtime.tick(1);assert.equal(f.data.get(1).status,'running');}
  await f.runtime.tick(1);assert.equal(f.data.get(1).status,'paused');assert.equal(f.data.get(1).helpAttempts,3);
+ const replans=f.data.get(1).results.filter(r=>r.action==='replan');assert.equal(replans.length,3);assert.ok(replans.every(r=>typeof r.time==='number'),'replan records carry a time so the side panel keeps them in order');
  const g=fixture({model:async()=>({text:JSON.stringify({action:'pause',pauseReason:'user',reply:'需要提供账号信息'})})});await g.runtime.start(1,'查找');await g.runtime.tick(1);assert.equal(g.data.get(1).status,'paused');
 });
 test('choice submissions reject stale questions and origins, resume with selected labels only',async()=>{
@@ -942,6 +970,17 @@ test('stopping browser planning drops late model navigation',async()=>{
  await f.runtime.start(1,'Open site');const job=f.runtime.tick(1);while(!resolve)await new Promise(r=>setImmediate(r));await f.runtime.stop(1);assert.equal(signal.aborted,true);resolve({text:JSON.stringify({action:'navigate',value:'https://example.test/',reply:'Open'})});await job;assert.equal((await f.runtime.get(1)).status,'stopped');assert.equal(f.executed.length,0);
 });
 
+test('cross-origin navigate adopts a redirect within the requested origin but pauses on one to another origin',async()=>{
+ const f=crossFixture({model:async data=>({text:JSON.stringify(data.page.url.startsWith('https://a.test')?{action:'navigate',value:'https://b.test/su/short',reply:'Open short link'}:{action:'done',reply:'Landed'})}),tools:{async execute(id,pending){f.dispatches.push(pending);f.state.url='https://b.test/jobs/136226?code=x#/list';return {version:2,status:'unknown',dispatch:'sent',code:'NAVIGATION_DISPATCHED',navigation:true};}}});
+ await f.runtime.start(1,'Open');await f.runtime.tick(1);await f.runtime.tick(1);
+ let t=await f.store.get(1);assert.equal(t.origin,'https://b.test');assert.equal(t.status,'running');assert.ok(JSON.stringify(f.raw).includes('NAVIGATION_REDIRECTED'));
+ await f.runtime.tick(1);assert.equal((await f.store.get(1)).status,'completed');assert.equal(f.dispatches.length,1);assert.deepEqual(f.reads,['https://a.test/start','https://b.test/jobs/136226?code=x#/list']);
+ const g=crossFixture({model:async()=>({text:JSON.stringify({action:'navigate',value:'https://b.test/su/short',reply:'Open short link'})}),tools:{async execute(id,pending){g.dispatches.push(pending);g.state.url='https://c.test/landing';return {version:2,status:'unknown',dispatch:'sent',code:'NAVIGATION_DISPATCHED',navigation:true};}}});
+ await g.runtime.start(1,'Open');await g.runtime.tick(1);await g.runtime.tick(1);
+ t=await g.store.get(1);assert.equal(t.reason,'origin_verification');assert.equal(t.origin,'https://a.test');
+ await assert.rejects(()=>g.runtime.resume(1));t=await g.store.get(1);assert.equal(t.origin,'https://a.test');assert.equal(t.status,'paused');assert.deepEqual(g.reads,['https://a.test/start']);assert.equal(g.dispatches.length,1);
+});
+
 test('internal tab navigates immediately with existing browser permission',async()=>{
  const f=crossFixture({model:async()=>({text:JSON.stringify({action:'navigate',value:'https://b.test/next',reply:'Open site'})})});
  f.state.url='chrome://newtab/';await f.runtime.start(1,'Open site');await f.runtime.tick(1);
@@ -994,4 +1033,56 @@ test('restoring browser access can resume an already remembered frame without gr
  await f.runtime.start(1,'Fill');const t=await f.runtime.get(1);Object.assign(t,{scopeRevision:1,status:'paused',reason:'frame_access',frameAccessRequest:{url:'https://example.test/1',documentId:'same-doc',origins:['https://embedded.test']}});await f.store.set(1,t);
  const result=await f.runtime.changeOrigins(1,{taskId:t.taskId,expectedRevision:1,origin:'https://embedded.test',action:'add',rememberFrame:true});
  assert.equal(saved,1);assert(!result.allowedOrigins.includes('https://embedded.test'));assert.deepEqual(result.rememberedFrameOrigins,['https://embedded.test']);
+});
+
+
+test('history tool results reach the next request without page execution',async()=>{
+ let calls=0;const inputs=[];
+ const f=fixture({history:{async list(){return [{taskId:'old',origin:'https://example.test',origins:['https://example.test'],goal:'Earlier goal',conversationSummary:'Earlier summary'}];}},model:async text=>{
+  inputs.push(JSON.parse(text));return {text:JSON.stringify(++calls===1?{action:'conversation_history',op:'list',reply:'Find earlier work'}:{action:'done',reply:'Found it'})};
+ }});
+ await f.runtime.start(1,'Read earlier work');await f.runtime.tick(1);
+ let t=await f.runtime.get(1);assert.equal(t.results.at(-1).result.items[0].summary,'Earlier summary');assert.equal(f.executed.length,0);
+ await f.runtime.tick(1);t=await f.runtime.get(1);assert.equal(inputs[1].results.at(-1).result.items[0].summary,'Earlier summary');
+});
+
+test('stopping during history lookup drops late records',async()=>{
+ let enter,release;const started=new Promise(r=>enter=r),blocked=new Promise(r=>release=r);
+ const f=fixture({history:{async list(){enter();await blocked;return [{taskId:'old',origin:'https://example.test',goal:'Late private record'}];}},model:async()=>({text:JSON.stringify({action:'conversation_history',op:'list',reply:'Read'})})});
+ await f.runtime.start(1,'Read');const ticking=f.runtime.tick(1);await started;await f.runtime.stop(1);release();await ticking;
+ const t=await f.runtime.get(1);assert.equal(t.status,'stopped');assert.ok(!JSON.stringify(t).includes('Late private record'));
+});
+
+
+test('internal page reads an upload skill then navigates without asking for a URL or reading DOM',async()=>{
+ let calls=0;
+ const skills={async read(){return {version:0,notes:[{id:'upload',description:'Upload a file',sites:['https://b.test'],text:'Open the public homepage, then find the upload control.'}]};}};
+ const f=crossFixture({skills,model:async()=>({text:JSON.stringify(++calls===1?{reply:'Read upload skill',action:'skill_read',id:'upload'}:{reply:'Open requested site',action:'navigate',value:'https://b.test/'})})});
+ f.state.url='chrome://newtab/';await f.runtime.start(1,'Send this image to the service');await f.runtime.tick(1);
+ let task=await f.store.get(1);assert.equal(task.status,'running');assert.equal(task.results.at(-1).result.skill.id,'upload');assert.deepEqual(f.reads,[]);
+ await f.runtime.tick(1);assert.equal(f.dispatches.length,1);assert.equal(f.dispatches[0].plan.action,'navigate');
+ assert.notEqual((await f.store.get(1)).reason,'access');assert.deepEqual(f.reads,[]);
+});
+test('internal page rejects page-only tools as fixable plans, then can navigate',async()=>{
+ let calls=0;
+ const f=crossFixture({model:async()=>({text:JSON.stringify(++calls===1?{reply:'Try script',action:'run_script',value:'document.title'}:{reply:'Open site',action:'navigate',value:'https://b.test/'})})});
+ f.state.url='about:blank';await f.runtime.start(1,'Open site');await f.runtime.tick(1);
+ const task=await f.store.get(1);assert.equal(task.status,'running');assert.equal(task.results.at(-1).outcome.code,'INVALID_PLAN');assert.equal(task.results.at(-1).outcome.dispatch,'not_sent');
+ await f.runtime.tick(1);assert.equal(f.dispatches.length,1);assert.deepEqual(f.reads,[]);
+});
+test('internal observe options never inject into or read browser DOM',async()=>{
+ const f=fixture({tools:{async tab(){return {url:'chrome://newtab/',status:'complete'};},async observe(){throw Error('internal DOM read');}},model:async()=>({text:JSON.stringify({reply:'Refresh',action:'observe',value:{query:'upload'}})})});
+ await f.runtime.start(1,'Open a service');await f.runtime.tick(1);
+ const task=await f.store.get(1);assert.equal(task.status,'running');assert.equal(task.nextObservation,null);assert.equal(task.results.at(-1).outcome.code,'BROWSER_CONTEXT');assert.equal(f.executed.length,0);
+});
+test('internal native and JSON tools omit page actions but retain navigation and skills without polluting normal tools',()=>{
+ const P=require('../extension/prompts.js'),caps={browser:true,scripts:true,realInput:true,vision:true};
+ const internal=P.agentTools(caps).map(t=>t.function.name);
+ for(const name of ['navigate','tab','skill_read','global_memory','read_references'])assert.ok(internal.includes(name),name);
+ for(const name of ['click','fill','upload_file','run_script','click_point','site_memory','verify'])assert.equal(internal.includes(name),false,name);
+ assert.equal(P.agentTools(caps).find(t=>t.function.name==='view_image').function.parameters.properties.id.description,'imageN');
+ assert.ok(P.agentTools({...caps,browser:false}).some(t=>t.function.name==='click'));
+ const system=P.agentSystem('Chinese','json',caps),actions=system.match(/action \(([^)]+)\)/)[1].split('|');
+ assert.ok(actions.includes('skill_read'));assert.equal(actions.includes('upload_file'),false);
+ assert.equal(P.browserActionAllowed({action:'read_references',value:[{action:'site_memory_read',id:'a'}]}),false);
 });

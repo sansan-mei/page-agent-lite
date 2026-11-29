@@ -14,7 +14,7 @@ test('global memory can be viewed and edited without tabs; HTML is text and fail
 
 test('the skill library is listed without a tab, shows each skill\'s sites as text and deletes with the read version',async()=>{
  const {document}=parseHTML(fs.readFileSync('extension/options.html','utf8'));const calls=[];
- let current={scope:'skills',version:3,notes:[{id:'export',description:'<b>Export</b> orders',sites:['https://shop.test'],text:'1. Open Orders\n2. Click Export'},{id:'paging',description:'Collect a paged list',sites:[],text:'1. Read rows\n2. Next page'}]};
+ let current={scope:'skills',version:3,notes:[{id:'export',description:'<b>Export</b> orders',sites:['https://shop.test'],text:'1. Open Orders\n2. Click Export',useCount:2,lastUsedAt:1},{id:'paging',description:'Collect a paged list',sites:[],text:'1. Read rows\n2. Next page'}]};
  const chrome={runtime:{async sendMessage(m){calls.push(m);if(m.type==='task:global-memory')return {ok:true,value:{scope:'global',version:0,notes:[]}};
   if(m.type==='task:skills')return {ok:true,value:current};
   if(m.type==='task:skill-change'){current={scope:'skills',version:current.version+1,notes:m.action==='clear'?[]:current.notes.filter(n=>n.id!==m.id)};return {ok:true,value:current};}
@@ -23,6 +23,7 @@ test('the skill library is listed without a tab, shows each skill\'s sites as te
  const list=document.getElementById('skills');
  assert.equal(list.querySelector('b'),null);assert.match(list.textContent,/<b>Export<\/b> orders/);assert.match(list.textContent,/Click Export/);
  assert.match(list.textContent,/https:\/\/shop\.test/);assert.equal(list.children.length,2);
+ assert.match(list.children[0].textContent,/已用 2 次|Used 2 times/);assert.match(list.children[1].textContent,/尚未使用|Not used yet/);
  assert.equal(document.getElementById('skill-clear').disabled,false);
  list.querySelector('button').click();await flush();
  const change=calls.find(m=>m.type==='task:skill-change');

@@ -3,7 +3,7 @@
   const HIDDEN='已隐藏';
   const TERMINAL=new Set(['completed','ended','stopped','failed','interrupted']);
   // Fields needed to show a finished conversation read-only; tokens, checkpoints, archives and approvals stay out.
-  const KEEP=['taskId','goal','instructions','status','reason','origin','initialOrigin','allowedOrigins','steps','prefs','metrics','events','results','contextSummary','contextUsage','lastOutcome','goalMode','sensitiveAccess','updatedAt'];
+  const KEEP=['taskId','goal','instructions','status','reason','origin','initialOrigin','allowedOrigins','steps','prefs','metrics','events','results','contextSummary','conversationSummary','contextUsage','lastOutcome','goalMode','sensitiveAccess','updatedAt'];
   const memory=()=>typeof module!=='undefined'?require('./site-memory.js'):root.PageAgentSiteMemory;
   function redact(view){
     const secrets=new Set();
@@ -26,6 +26,8 @@
   }
   function snapshot(task,maxChars=400000){
     const picked=Object.fromEntries(KEEP.filter(name=>task[name]!==undefined).map(name=>[name,structuredClone(task[name])]));
+    // Attached images: only the count and recognition text are kept, never ids or image data.
+    if(task.attachments?.length)picked.images={count:task.attachments.length,texts:task.attachments.map(a=>a.text).filter(text=>typeof text==='string'&&text)};
     const view={...redact(picked),archived:true};
     // Oversized conversations keep their newest records; the goal and summary always survive.
     while(JSON.stringify(view).length>maxChars&&((view.results||[]).length||(view.events||[]).length>1)){
@@ -36,7 +38,7 @@
     return view;
   }
   function summaryOf(view){
-    return {taskId:view.taskId,goal:typeof view.goal==='string'?view.goal.slice(0,300):'',status:view.status,origin:view.initialOrigin||view.origin||'browser',origins:(view.allowedOrigins||[]).slice(0,16),updatedAt:Number.isFinite(view.updatedAt)?view.updatedAt:0};
+    return {taskId:view.taskId,...(typeof view.conversationSummary==='string'?{conversationSummary:view.conversationSummary.slice(0,2000)}:{}),goal:typeof view.goal==='string'?view.goal.slice(0,300):'',status:view.status,origin:view.initialOrigin||view.origin||'browser',origins:(view.allowedOrigins||[]).slice(0,16),updatedAt:Number.isFinite(view.updatedAt)?view.updatedAt:0};
   }
   function createHistoryStore({factory=root.indexedDB,name='page-agent-memory',limit=50,maxChars=400000}={}){
     let opening;
@@ -85,6 +87,31 @@
     async function close(){if(opening){const db=await opening;db.close();opening=null;}}
     return {save,list,get,remove,interrupt,close};
   }
-  const api={createHistoryStore,snapshot,redact,HIDDEN};root.PageAgentHistoryStore=api;
+  // Only single-origin records are exposed: merged cross-site histories cannot safely be separated here.
+  async function modelRead(store,origin,plan,currentTaskId){
+    if(!store)return {error:'对话历史暂不可用'};
+    const allowed=v=>v&&v.taskId!==currentTaskId&&v.origin===origin&&(v.origins||v.allowedOrigins||[origin]).every(o=>o===origin);
+    const offset=plan.value||0;
+    if(plan.action==='conversation_list'){
+      const rows=(await store.list()).filter(allowed),items=rows.slice(offset,offset+5).map(v=>({id:v.taskId,goal:v.goal,status:v.status,updatedAt:v.updatedAt,summary:(v.conversationSummary||'').slice(0,400)}));
+      return {items,nextOffset:offset+5<rows.length?offset+5:null};
+    }
+    const view=await store.get(plan.id);
+    if(!allowed(view))return {error:'对话不存在或不属于当前网站'};
+    const safe=snapshot(view),text=JSON.stringify({goal:safe.goal,conversationSummary:safe.conversationSummary,status:safe.status,results:safe.results,events:safe.events,truncated:safe.truncated});
+    return {id:plan.id,offset,text:text.slice(offset,offset+4000),nextOffset:offset+4000<text.length?offset+4000:null};
+  }
+  async function generateConversationSummary(task,generate,signal){
+    if(signal?.aborted)throw new Error('Conversation summary cancelled');
+    if(task?.status!=='ended')throw new Error('对话尚未结束');
+    const P=typeof module!=='undefined'?require('./prompts.js'):root.PageAgentPrompts;
+    const response=await generate(P.reviewInput(snapshot(task),null,null),signal);
+    if(signal?.aborted)throw new Error('对话摘要已取消');
+    let value;try{value=JSON.parse(response.text);}catch{throw new Error('对话摘要格式无效');}
+    if(!value||Array.isArray(value)||Object.keys(value).join()!=='conversationSummary'||typeof value.conversationSummary!=='string'||!value.conversationSummary.trim()||value.conversationSummary.length>2000)throw new Error('对话摘要格式无效');
+    // Scrub known sensitive values if the model repeats one despite the redacted input.
+    return redact({...task,conversationSummary:value.conversationSummary.trim()}).conversationSummary;
+  }
+  const api={createHistoryStore,snapshot,redact,modelRead,generateConversationSummary,HIDDEN};root.PageAgentHistoryStore=api;
   if(typeof module!=='undefined')module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

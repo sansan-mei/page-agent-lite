@@ -279,3 +279,38 @@ test('tab_close of a member whose url is not committed yet neither drops it from
  await f.runtime.tick(1);const task=await f.store.get(1);
  assert.deepEqual(f.closed,[]);assert.deepEqual(task.members.map(m=>m.tabRef),['tab0','tab1']);assert.notEqual(task.status,'failed');
 });
+
+test('internal blank page can open a task tab without DOM access',async()=>{
+ const f=fixture({tabs:{1:{id:1,url:'about:blank',title:'Blank',windowId:1}},plans:[{reply:'Open service',action:'tab_open',value:'https://c.test/'}]});
+ await f.runtime.start(1,'Open service');await f.runtime.tick(1);
+ assert.deepEqual(f.observed,[]);
+ assert.deepEqual(f.opened,[['https://c.test/',1]]);
+ await f.runtime.tick(50);
+ assert.equal((await f.store.get(50)).origin,'https://c.test');
+});
+
+
+test('browser-wide conversation adopts authorized tabs automatically and preserves access across origins',async()=>{
+ const f=fixture({plans:[{reply:'Use other page',action:'tab_switch',id:'open1'},{reply:'Continue',action:'observe'}]});
+ await f.runtime.submit(1,'Compare pages',{browserWide:true});await f.runtime.tick(1);
+ let task=await f.store.get(2);assert.equal(task.status,'running');assert.equal(task.tabRequest,null);
+ assert.deepEqual(f.observed,[1]);
+ await f.runtime.tick(2);task=await f.store.get(2);
+ assert.equal(task.browserWide,true);assert.equal(task.origin,'https://b.test');
+ await f.runtime.tick(2);
+ assert.equal(f.inputs[1].includes('Page 1'),false);
+});
+test('browser-wide conversation still asks before reading a tab without host permission',async()=>{
+ const f=fixture({access:origin=>origin==='https://a.test',plans:[{reply:'Use other page',action:'tab_switch',id:'open1'}]});
+ await f.runtime.submit(1,'Compare pages',{browserWide:true});await f.runtime.tick(1);
+ assert.equal((await f.store.get(1)).reason,'tab_access');assert.deepEqual(f.observed,[1]);
+});
+
+
+test('stopping during automatic tab permission check prevents adopting the tab',async()=>{
+ let release,entered;const checking=new Promise(resolve=>{entered=resolve;});
+ const f=fixture({access:origin=>origin==='https://b.test'?new Promise(resolve=>{release=resolve;entered();}):true,plans:[{reply:'Use other page',action:'tab_switch',id:'open1'}]});
+ await f.runtime.submit(1,'Compare pages',{browserWide:true});const ticking=f.runtime.tick(1);await checking;
+ await f.runtime.stop(1);release(true);await ticking;
+ assert.equal((await f.store.get(1)).status,'stopped');assert.equal(f.data.taskRegistry.tabOwners[2],undefined);assert.deepEqual(f.observed,[1]);
+});
