@@ -1,0 +1,46 @@
+'use strict';
+// Real MV3, synthetic PDF + local model/form server. No user resumes, online services or credentials.
+const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),http=require('node:http');
+const {chromium}=require('playwright');
+async function poll(fn,label){const deadline=Date.now()+20000;while(Date.now()<deadline){if(await fn())return;await new Promise(r=>setTimeout(r,80));}throw Error('Timed out: '+label);}
+function makePdf(){
+ const stream='BT /F1 12 Tf 40 740 Td (Candidate: Test Applicant) Tj ET',objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`];
+ let data='%PDF-1.4\n',offsets=[0];for(let i=0;i<objects.length;i++){offsets.push(Buffer.byteLength(data));data+=`${i+1} 0 obj\n${objects[i]}\nendobj\n`;}const start=Buffer.byteLength(data);data+=`xref\n0 6\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;return Buffer.from(data);
+}
+(async()=>{
+ const pdf=makePdf(),errors=[],modelRequests=[];let context,temp,received=0,rejectPdf=false;
+ const server=http.createServer(async(req,res)=>{try{
+  if(req.method==='GET'&&req.url==='/form'){res.setHeader('Content-Type','text/html');res.end(`<!doctype html><title>PDF form fixture</title><label>Full name<input id="name"></label><label>Resume<input type="file" accept=".pdf"></label><p id="status">Waiting</p><script>document.querySelector('[type=file]').addEventListener('change',async e=>{const f=new FormData();f.append('resume',e.target.files[0]);const r=await fetch('/upload',{method:'POST',body:f});document.querySelector('#status').textContent=r.ok?'Received':'Failed';});</script>`);return;}
+  if(req.url==='/upload'){const chunks=[];for await(const c of req)chunks.push(c);const form=await new Response(Buffer.concat(chunks),{headers:{'Content-Type':req.headers['content-type']}}).formData();assert.deepEqual(Buffer.from(await form.get('resume').arrayBuffer()),pdf);received++;res.end('ok');return;}
+  if(req.url==='/v1/chat/completions'){
+   const chunks=[];for await(const c of req)chunks.push(c);const body=JSON.parse(Buffer.concat(chunks)),content=body.messages.at(-1).content;assert.ok(Array.isArray(content));
+   const part=content.find(p=>p.type==='file');assert.equal(part.file.filename,'resume.pdf');assert.equal(part.file.file_data,'data:application/pdf;base64,'+pdf.toString('base64'));
+   const task=JSON.parse(content.at(-1).text);assert.ok(!content.at(-1).text.includes(pdf.toString('base64')));modelRequests.push(task);
+   if(rejectPdf){res.writeHead(400,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Unsupported PDF file input'}));return;}
+   let plan;const name=task.page.elements.find(e=>e.label==='Full name'),target=task.page.elements.find(e=>e.type==='file');
+   if(name?.value!=='Test Applicant')plan={action:'fill',id:name.id,value:'Test Applicant',reply:'Fill synthetic resume name'};
+   else if(!target.files?.length)plan={action:'upload_file',id:target.id,value:[task.files[0].id],reply:'Upload the user PDF'};
+   else plan={action:'pause',reply:'Synthetic fixture complete',pauseReason:'user'};
+   const {action,...args}=plan;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({choices:[{message:body.tools?{content:null,tool_calls:[{id:'pdf_smoke',type:'function',function:{name:action,arguments:JSON.stringify(args)}}]}:{content:JSON.stringify(plan)},finish_reason:body.tools?'tool_calls':'stop'}],usage:{prompt_tokens:1000,completion_tokens:20}}));return;
+  }
+  res.writeHead(404);res.end();
+ }catch(e){errors.push(e);res.writeHead(500);res.end('Fixture assertion failed');}});
+ try{
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
+  temp=await fs.mkdtemp(path.join(os.tmpdir(),'page-agent-pdf-'));const ext=path.join(temp,'extension');await fs.cp(path.join(__dirname,'../extension'),ext,{recursive:true});const manifest=JSON.parse(await fs.readFile(path.join(ext,'manifest.json'),'utf8'));manifest.host_permissions=['http://127.0.0.1/*'];await fs.writeFile(path.join(ext,'manifest.json'),JSON.stringify(manifest));
+  const pdfPath=path.join(temp,'resume.pdf');await fs.writeFile(pdfPath,pdf);const large=path.join(temp,'large.pdf');await fs.writeFile(large,Buffer.concat([pdf,Buffer.alloc(2*1024*1024)]));
+  context=await chromium.launchPersistentContext(path.join(temp,'profile'),{channel:'chromium',headless:true,executablePath:process.env.PAGE_AGENT_CHROMIUM,args:[`--disable-extensions-except=${ext}`,`--load-extension=${ext}`]});
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:20000}),id=new URL(worker.url()).hostname;
+  const options=await context.newPage();await options.goto(`chrome-extension://${id}/options.html`);await poll(()=>options.locator('#save-settings').isEnabled(),'settings ready');await options.locator('#endpoint').fill(origin+'/v1');await options.locator('#model').fill('pdf-stub');await options.locator('#key').fill('');await options.locator('#save-settings').click();await poll(async()=> (await worker.evaluate(()=>chrome.storage.local.get('config'))).config?.model==='pdf-stub','configuration');
+  const page=await context.newPage();await page.goto(origin+'/form');const panel=await context.newPage();await panel.goto(`chrome-extension://${id}/sidepanel.html`);await page.bringToFront();const tabId=await worker.evaluate(async url=>(await chrome.tabs.query({})).find(t=>t.url===url).id,origin+'/form');const command=(type,extra={})=>panel.evaluate(m=>chrome.runtime.sendMessage(m),{type,tabId,...extra});await poll(async()=> (await panel.locator('#target').textContent()).includes(origin),'target ready');
+  await panel.locator('#image-file').setInputFiles(large);await poll(async()=> /2 MiB/.test(await panel.locator('#status').textContent()),'oversize rejected');assert.equal(await panel.locator('#file-drafts li').count(),0);
+  await panel.locator('#image-file').setInputFiles(pdfPath);await poll(async()=> (await panel.locator('#file-drafts').textContent()).includes('PDF 原件随任务每轮发送至模型'),'PDF consent notice');await panel.setViewportSize({width:390,height:900});assert.equal(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await panel.locator('#instruction').fill('Read the PDF and fill the application');await panel.locator('#start').click();await panel.locator('#file-approval').waitFor({state:'visible',timeout:20000});assert.equal(await page.locator('#name').inputValue(),'Test Applicant');assert.equal(received,0);assert.equal(await page.locator('[type=file]').evaluate(n=>n.files.length),0);const held=(await command('task:get')).value;assert.equal(held.files[0].modelInput,'pdf');assert.ok(!JSON.stringify(held).includes(pdf.toString('base64')));
+  await panel.locator('#file-reject').click();await poll(async()=> !(await command('task:get')).value.fileRequest,'denial saved');assert.equal(received,0);await command('task:stop');await poll(()=>panel.locator('#start').isEnabled(),'composer ready');await panel.locator('#instruction').fill('Try uploading this PDF again');await panel.locator('#start').click();await panel.locator('#file-approval').waitFor({state:'visible',timeout:20000});await panel.locator('#file-approve').click();await poll(()=>received===1,'approved upload');await poll(async()=> (await page.locator('#status').textContent())==='Received','website receipt');await poll(async()=> (await command('task:get')).value.status==='paused','fixture paused');
+  // A provider rejection must stop the next turn and preserve PDF refs; no attachment-less retry.
+  rejectPdf=true;const before=modelRequests.length;await command('task:resume');await poll(async()=> (await command('task:get')).value.events.some(e=>e.text.includes('PDF 请求被拒绝')),'PDF rejection shown');assert.equal(modelRequests.length,before+1);assert.equal(received,1);
+  const output=process.env.PAGE_AGENT_SMOKE_OUTPUT?path.resolve(process.env.PAGE_AGENT_SMOKE_OUTPUT):path.resolve(__dirname,'../tests/browser-output');await fs.mkdir(output,{recursive:true});await panel.screenshot({path:path.join(output,'pdf-input-narrow.png'),fullPage:true});assert.equal(await panel.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await panel.locator('#task-files button').click();await poll(async()=> !(await command('task:get')).value.files.length,'file removed');assert.equal(Object.keys(await worker.evaluate(()=>chrome.storage.session.get(null))).filter(k=>k.startsWith('taskFiles:')).length,0);assert.deepEqual(errors,[]);
+  console.log('PDF MV3 smoke passed: size guard, disclosure, inline file payload, form fill, denial/approval, one exact upload, refusal pause, removal, 390px layout. Model was a local stub.');
+ }finally{await context?.close();await new Promise(r=>server.close(r));if(temp)await fs.rm(temp,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});

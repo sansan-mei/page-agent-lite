@@ -1054,5 +1054,8 @@
   },
   "spFileFailed": {
     "message": "无法保存或移除文件，请检查文件名及整个会话 3 MiB 的限制。"
+  },
+  "spPdfToModel": {
+    "message": "PDF 原件随任务每轮发送至模型，点击发送即同意"
   }
 }

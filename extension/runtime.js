@@ -793,6 +793,8 @@
           return;
         }
         if(vision&&vision!=='unsupported'&&task.attachments?.length)capabilities.images=task.attachments.map(a=>a.id);
+        const pdfs=(task.files||[]).filter(f=>f.modelInput==='pdf');
+        if(pdfs.length){capabilities.files=pdfs.map(f=>f.id);capabilities.taskId=task.taskId;}
         // view_image screenshots wait for this request only (newest 3, current origin). A model found not to see
         // images gets them as recognition text instead; a screenshot lost from storage is reported, not resent.
         if(task.shots?.length){

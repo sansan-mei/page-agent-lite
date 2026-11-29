@@ -22,10 +22,10 @@ if(startupFailure){
     chrome.action.setTitle({title:'扩展依赖加载失败，请重新加载扩展'})
   ]);
 }else{
-const service=PageAgentBackend.createService(chrome);
 const store=PageAgentTaskStore.createTaskStore(chrome);
 const tools=PageAgentBrowserTools.createBrowserTools(chrome);
 const files=PageAgentUploadFiles.createStore(chrome);
+const service=PageAgentBackend.createService(chrome,undefined,{files});
 const siteMemory=PageAgentSiteMemory.createSiteMemory();
 const globalMemory=PageAgentSiteMemory.createSiteMemory({scope:'global'});
 const skills=PageAgentSiteMemory.createSiteMemory({scope:'skill'});

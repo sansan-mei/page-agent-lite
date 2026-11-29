@@ -417,7 +417,7 @@
     const box=$(id);box.hidden=!files.length;box.replaceChildren();
     for(const file of files){
       const li=document.createElement('li'),label=document.createElement('span'),button=document.createElement('button');
-      label.textContent=`${file.name} · ${file.type||t('spFileUnknownType')} · ${file.size} B`;
+      label.textContent=`${file.name} · ${file.type||t('spFileUnknownType')} · ${file.size} B`+(file.modelInput==='pdf'?' · '+t('spPdfToModel'):'');
       button.type='button';button.textContent=t('spFileRemove');button.setAttribute('aria-label',t('spFileRemove')+': '+file.name);button.disabled=busy||addingFiles||historyOpen||claimed&&task?.status==='ended';
       button.addEventListener('click',()=>{if(claimed){if(task)void action('task:file-remove',{taskId:task.taskId,id:file.id});}else void removeFileDraft(file.id);});
       li.append(label,button);box.append(li);
@@ -437,7 +437,7 @@
         const attached=ongoingTask()?task.files||[]:[];
         if(fileDrafts.length+attached.length>=U.PER_TASK||file.size>U.MAX_BYTES||fileDrafts.concat(attached).reduce((n,f)=>n+f.size,0)+file.size>U.MAX_TOTAL_BYTES){$('status').textContent=t('spFileLimit');break;}
         const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.onabort=()=>reject(new Error('aborted'));reader.readAsDataURL(file);});
-        const item=await uploadStore.putDraft({id:'file_'+crypto.randomUUID().replace(/-/g,''),name:file.name,type:file.type,size:file.size,lastModified:file.lastModified,data});
+        const item=await uploadStore.putDraft({id:'file_'+crypto.randomUUID().replace(/-/g,''),name:file.name,type:file.type,size:file.size,lastModified:file.lastModified,data,...(U.isPdf(file)?{modelInput:'pdf'}:{})});
         fileDrafts.push(item);
       }
     }catch{$('status').textContent=t('spFileFailed');}finally{addingFiles=false;render();}

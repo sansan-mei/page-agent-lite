@@ -62,7 +62,7 @@ background.js ── runtime.js ── prompts.js ── backend.js ── 模�
 - `storage.local` 初始化时限定为 `TRUSTED_CONTEXTS`；API 不可用则拒绝初始化。
 - 动作必须在 `agentToolRegistry` 中（冻结对象，运行时不可注册）；内容执行器拒绝 runtime/browser 路由的动作。模型生成的代码只能经 run_script 由 `userScripts` 执行，商店包每次须侧栏批准。
 
-受控上传不新增权限、依赖、原生助手或调试命令。原文件只由可信扩展上下文暂存，按次获批后才发给目标网页；模型只见元数据，见[上传协议](browser-tools.md#受控文件上传)。
+受控上传不新增权限、依赖、原生助手或调试命令。原文件只由可信扩展上下文暂存，按次获批后才发给目标网页；模型输入与网页上传为独立通道，见[附件上下文](context-and-skills.md#上传文件上下文)和[上传协议](browser-tools.md#受控文件上传)。
 
 ## 生命周期
 

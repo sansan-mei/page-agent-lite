@@ -192,3 +192,12 @@ test('revoking a file from an ended task cannot resurrect the task or its upload
   await assert.rejects(()=>f.runtime.fileApproval(1,decision(t)));await f.runtime.tick(1);
   assert.equal((await f.runtime.get(1)).status,'ended');assert.equal(f.reads.length,0);assert.equal(f.executed.length,0);
 });
+
+test('PDF model input is task-bound across origins and removed refs never reach later turns',async()=>{
+ const seen=[],f=fixture([], {model:async(text,signal,caps)=>{seen.push({input:JSON.parse(text),caps});return {text:JSON.stringify({action:'pause',reply:'Read PDF',pauseReason:'user'})};}});
+ const claim=f.files.claim;f.files.claim=async(...args)=>(await claim(...args)).map(m=>({...m,modelInput:'pdf'}));
+ await f.runtime.submit(1,'Read my PDF',{files:['file_a']});await f.runtime.tick(1);let task=await f.runtime.get(1);
+ assert.deepEqual(seen[0].caps.files,['file_a']);assert.equal(seen[0].caps.taskId,task.taskId);assert.equal(seen[0].input.files[0].modelInput,'pdf');assert.equal(f.executed.length,0);assert.equal(f.reads.length,0,'runtime passes refs; backend owns model bytes');
+ f.page.url='https://b.test/form';await f.runtime.resume(1);await f.runtime.tick(1);task=await f.runtime.get(1);assert.equal(seen.at(-1).input.taskScope.activeOrigin,'https://b.test');assert.deepEqual(seen.at(-1).caps.files,['file_a']);
+ await f.runtime.removeFile(1,{taskId:task.taskId,id:'file_a'});await f.runtime.resume(1);await f.runtime.tick(1);assert.equal(seen.at(-1).caps.files,undefined);assert.equal(seen.at(-1).input.files,undefined);
+});

@@ -1054,5 +1054,8 @@
   },
   "spFileFailed": {
     "message": "Could not save or remove the file. Check its name and the 3 MiB session limit."
+  },
+  "spPdfToModel": {
+    "message": "PDF sent to your model each turn; Send confirms consent"
   }
 }

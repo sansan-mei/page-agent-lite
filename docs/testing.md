@@ -46,13 +46,17 @@ git diff --check
 - 侧栏文档在测试标签页打开，不是原生侧栏。
 - 界面翻译：`tests/i18n.test.js` 校验两份 `messages.json` 键与占位符一致、页面与脚本引用的键都存在、英文界面下侧栏/设置页无中文静态文案、默认回复语言跟随界面语言且不覆盖已保存值；其余 UI 测试用 `tests/i18n-helper.js` 以 zh_CN 文案运行。
 
+PDF 直传：`tests/pdf-input.test.js` 覆盖任务归属、原件标记、请求格式、拒绝不降级、停止/迟到读取与删除；浏览器专项在 `scripts/pdf-input-smoke.cjs` 用真实 MV3 和本机模型 stub 核对附件提示、PDF 内容块、表单填写及网页上传仍需批准。
+
 上传专项 Node 用例：`tests/upload-files.test.js` 检查暂存校验、限额与任务归属；`tests/file-upload-runtime.test.js` 检查批准前不读字节、仅单次批准、拒绝/过期/外任务文件、停止/接管/导航/补充指令/撤销、迟到读取不派发、worker 恢复不重放与跨来源重新批准。实际执行结果另行报告。
 
 ## CI
 
-`.github/workflows/ci.yml`：`test` job 跑 `node --check extension/*.js` 和 `npm test`；`smoke` job 安装 Playwright Chromium 跑 `browser-smoke.cjs`、`upload-file-smoke.cjs` 和 `upload-extension-smoke.cjs`，上传 `tests/browser-output/`。`.github/workflows/pages.yml` 只部署 `site/` 宣传页，不跑测试。`.github/workflows/release.yml` 在推送 `v*` tag 时用 `scripts/release-check.cjs` 核对版本与 CHANGELOG，再跑 `npm test` 后打包发布。
+`.github/workflows/ci.yml`：`test` job 跑 `node --check extension/*.js` 和 `npm test`；`smoke` job 安装 Playwright Chromium 跑 `browser-smoke.cjs`、`upload-file-smoke.cjs`、`upload-extension-smoke.cjs` 和 `pdf-input-smoke.cjs`，上传 `tests/browser-output/`。`.github/workflows/pages.yml` 只部署 `site/` 宣传页，不跑测试。`.github/workflows/release.yml` 在推送 `v*` tag 时用 `scripts/release-check.cjs` 核对版本与 CHANGELOG，再跑 `npm test` 后打包发布。
 
 ## 尚未验证
+
+- PDF：真实服务商/第三方中转接受情况、真实模型的识别质量（扫描件、加密、复杂排版）、费用与页数/token 上限；浏览器 stub 只验证数据传递，不证明模型读懂正文。
 
 - 受控上传：原生侧栏位置与系统文件选择器、结束/清空后的真实存储清理、跨源框架拒绝、线上网站接收及真实模型端到端尚未验证。上传事件为合成事件（`isTrusted=false`）；只接受真实用户事件或原生选择器交互的网站需手动上传，合成站点 smoke 不证明这些网站兼容。
 

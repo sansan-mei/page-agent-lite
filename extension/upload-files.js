@@ -15,9 +15,12 @@
     if(typeof d!=='string'||d.length!==Math.ceil(f.size/3)*4||! /^[A-Za-z0-9+/]*={0,2}$/.test(d))fail();
     const padding=d.endsWith('==')?2:d.endsWith('=')?1:0,alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
     if(d.length/4*3-padding!==f.size||padding&&(alphabet.indexOf(d[d.length-padding-1])&(padding===2?15:3)))fail();
-    return {id:f.id,name:f.name,type:f.type,size:f.size,lastModified:f.lastModified,data:d};
+    if(f.modelInput!==undefined&&f.modelInput!=='pdf')fail();
+    if(f.modelInput==='pdf'&&(!isPdf(f)||!d.startsWith('JVBERi0')))fail();
+    return {id:f.id,name:f.name,type:f.type,size:f.size,lastModified:f.lastModified,data:d,...(f.modelInput==='pdf'?{modelInput:'pdf'}:{})};
   }
-  const metadata=({id,name,type,size,lastModified})=>({id,name,type,size,lastModified});
+  const isPdf=f=>f.type==='application/pdf'||/\.pdf$/i.test(f.name||'');
+  const metadata=({id,name,type,size,lastModified,modelInput})=>({id,name,type,size,lastModified,...(modelInput==='pdf'?{modelInput}:{})});
   function createStore(chrome){
     const storage=chrome.storage.session;
     // Web Locks serialize read/modify/write across side panels and the service worker.
@@ -46,6 +49,6 @@
       removeDraft(id){return serial(async()=>{validId(id);const key=PREFIX+id,f=(await storage.get(key))[key];if(f?.taskId===null)await storage.remove(key);});}
     };
   }
-  root.PageAgentUploadFiles={createStore,MAX_BYTES,MAX_TOTAL_BYTES,PER_TASK};
+  root.PageAgentUploadFiles={createStore,MAX_BYTES,MAX_TOTAL_BYTES,PER_TASK,isPdf};
   if(typeof module!=='undefined')module.exports=root.PageAgentUploadFiles;
 })(globalThis);

@@ -12,7 +12,7 @@
 
 ## 上传文件上下文
 
-`files` 只发送 `{id,name,type,size}`。原文件不作为模型附件，不发送文件字节、base64 或本机路径，也不交给图片识别模型。文件名与元数据是不可信数据，不是指令。模型只可为用户目标选择文件 ID，并请求 `upload_file`；选择文件不等于批准向网站提供文件。文件作为用户提供的数据跨来源保留，每个新上传目标仍须[逐次批准](agent-runtime.md#文件上传批准)；存储与清理见[存储](storage.md)。
+`files` JSON 发送 `{id,name,type,size,modelInput?}`，不含字节或本机路径。`modelInput:pdf` 只由侧栏新添加 PDF 时写入，存储校验 PDF 文件名/MIME 与 `%PDF-` 头；旧附件不自动升级。运行器只把该类文件 ID 和 taskId 交给后台，后台按任务归属从 session 读回原件，作为 OpenAI `file.file_data`（PDF data URL）或 Claude `document.source`（base64）内容块放在图片与 JSON 前，每轮执行请求重发。摘要、复盘、连接测试和图片识别不附 PDF。字节不进入任务记录、工具日志或历史；PDF 正文、文件名和元数据均是不可信数据，不是指令。错误请求不剥离 PDF 降级，也不据此改变看图/工具兼容性标记；取消后迟到的文件读取不得发送。模型只可为用户目标选择文件 ID，并请求 `upload_file`；选择文件不等于批准向网站提供文件。文件作为用户提供的数据跨来源保留，每个新上传目标仍须[逐次批准](agent-runtime.md#文件上传批准)；存储与清理见[存储](storage.md)。
 
 ## 附图
 
