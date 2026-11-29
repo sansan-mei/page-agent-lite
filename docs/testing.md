@@ -26,6 +26,7 @@ git diff --check
 | 脚本 | 覆盖 |
 |---|---|
 | `scripts/browser-smoke.cjs` | 完整扩展链路：内部页对话与目标授权、任务、填写/点击、翻页、导航与跨来源、宫格图块只改 class 时回报 `TARGET_VISUAL_CHANGED` 且不重复点击、等待阶段 worker 终止、丢回执不重发、记忆与浏览器重启、历史、范围、成员关闭、诊断 |
+| `scripts/history-tools-smoke.cjs` | 真实 IndexedDB 的结束摘要正文/索引持久化、旧记录兼容、分页、脱敏和来源隔离；模型回复用本机替身 |
 | `scripts/page-read-smoke.cjs` | 分页/查找、区域读取与核对、敏感字段排除、离屏点击 |
 | `scripts/upload-file-smoke.cjs` | 真实 DOM + 消息 stub：原生 File/DataTransfer 与文件字节、input/change、可见/关联隐藏/包装上传控件、同源 iframe、旧快照、accept/multiple 与目标变化；不证明线上网站接收成功 |
 | `scripts/upload-extension-smoke.cjs` | 临时 profile 加载真实 MV3 扩展与本机模型/上传 stub：侧栏选文件、元数据模型输入、上传前批准、拒绝不上传、重新批准、executing 检查点、一次 multipart 请求与二进制校验、窄侧栏无横向溢出 |
@@ -52,7 +53,7 @@ git diff --check
 
 ## CI
 
-`.github/workflows/ci.yml`：`test` job 跑 `node --check extension/*.js` 和 `npm test`；`smoke` job 安装 Playwright Chromium 跑 `browser-smoke.cjs`、`upload-file-smoke.cjs`、`upload-extension-smoke.cjs` 和 `pdf-input-smoke.cjs`，上传 `tests/browser-output/`。`.github/workflows/pages.yml` 只部署 `site/` 宣传页，不跑测试。`.github/workflows/release.yml` 在推送 `v*` tag 时用 `scripts/release-check.cjs` 核对版本与 CHANGELOG，再跑 `npm test` 后打包发布。
+`.github/workflows/ci.yml`：`test` job 跑 `node --check extension/*.js` 和 `npm test`；`smoke` job 安装 Playwright Chromium 跑 `browser-smoke.cjs`、`history-tools-smoke.cjs`、`upload-file-smoke.cjs`、`upload-extension-smoke.cjs` 和 `pdf-input-smoke.cjs`，上传 `tests/browser-output/`。`.github/workflows/pages.yml` 只部署 `site/` 宣传页，不跑测试。`.github/workflows/release.yml` 在推送 `v*` tag 时用 `scripts/release-check.cjs` 核对版本与 CHANGELOG，再跑 `npm test` 后打包发布。
 
 ## 尚未验证
 

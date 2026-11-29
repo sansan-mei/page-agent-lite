@@ -99,6 +99,7 @@ session 多键写入不是事务，所以归属变更（新建/替换、范围�
 - 成员关闭归档：ended/`member_closed`、members 为空、去掉 token，但保留 steps、phase、pending/check 作为未知证据；侧栏 `historyGet` 不暴露 pending/check/token。
 - 来源分区每个上限 100 万序列化字符，超限暂停（`origin_storage`）且不裁剪原根。
 - `history-store.js` 持久化：后台监听 session 中 taskRoot/对话归档/来源分段的变化，约 500 ms 合并后把该 taskId 的合并对话（`taskStore.conversation`，各来源分段 + 当前段，不含 token）写入 IndexedDB。只保留展示字段；超过 40 万序列化字符时从最早的结果开始裁剪。超过 50 条删除最早更新的。
+- 结束摘要：`conversationSummary` 由结束请求生成，保存到 IndexedDB 历史正文和索引；旧记录或生成失败时缺省，不新增数据库表。
 - 附图：只存 `images {count, texts}`（张数与识别文字），不存 id 或图片数据。
 - 脱敏：带 `sensitive:true` 的结果（已授权的敏感字段）在入库前把请求值、回执、结果替换为「已隐藏」，并在全文中抹去这些值（≥ 3 字符）。session 中的运行记录不变。
 - 后台启动时把库中不属于存活任务的未结束记录改为 `interrupted`；不恢复任务。

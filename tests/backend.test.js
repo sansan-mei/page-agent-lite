@@ -129,3 +129,11 @@ test('chat response parsing rejects truncated, refused and unsupported completio
  for(const [message,reason,code] of [[{content:valid},'length','MODEL_OUTPUT_TRUNCATED'],[{content:'PRIVATE_RESPONSE'},'content_filter','MODEL_OUTPUT_REFUSED'],[{content:valid,refusal:'PRIVATE_RESPONSE'},'stop','MODEL_OUTPUT_REFUSED'],[{content:valid,tool_calls:[{function:{arguments:'PRIVATE_RESPONSE'}}]},'stop','MODEL_TOOL_CALL_UNSUPPORTED'],[{content:valid},'tool_calls','MODEL_TOOL_CALL_UNSUPPORTED'],[{content:[{type:'text',text:'PRIVATE_RESPONSE'}]},'stop','MODEL_CONTENT_UNSUPPORTED'],[{content:''},'stop','MODEL_OUTPUT_EMPTY'],[{content:'x'.repeat(12001)},'stop','MODEL_OUTPUT_TOO_LARGE'],[{content:valid},'PRIVATE_FINISH','MODEL_FINISH_UNSUPPORTED']])assert.throws(()=>parse(message,reason),e=>e.code===code&&!e.message.includes('PRIVATE_'));
  assert.throws(()=>backend.parseChatResponse('{PRIVATE_INVALID'),e=>e.code==='MODEL_RESPONSE_INVALID'&&!e.message.includes('PRIVATE_'));
 });
+
+
+test('ended conversation summary is a text-only JSON request without execution tools',async()=>{
+ const c=fake();c.setGrant(true);c.data.config={endpoint:'https://api.test/v1',key:'secret',model:'model',language:'English',toolMode:'native'};let body;
+ const s=backend.createService(c,async(url,opts)=>{body=JSON.parse(opts.body);return new Response(JSON.stringify({choices:[{message:{content:'{"conversationSummary":"Ended with remaining work"}'}}]}));});
+ const response=await s.summarizeConversation('{"status":"ended","goal":"Work"}',new AbortController().signal);
+ assert.equal(JSON.parse(response.text).conversationSummary,'Ended with remaining work');assert.equal(body.tools,undefined);assert.match(body.messages[0].content,/conversationSummary/);assert.equal(typeof body.messages[1].content,'string');
+});

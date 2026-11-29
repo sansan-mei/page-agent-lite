@@ -15,6 +15,7 @@
 | verify | expected | runtime | 立即只读核对 |
 | view_image | id=`viewport`、当前快照元素/区域 ID 或附图 `imageN`；可选 value=问题（≤ 300 字符） | runtime | 看截图或再问附图，见 [截图](#截图) |
 | wait | expected + 可选 timeoutMs；或仅 timeoutMs | runtime | 条件等待（默认 10s，最多 30s）；仅 timeoutMs 为纯延时（100–30000ms） |
+| conversation_history | op=list/read、id、value=offset | runtime | 已保存对话的目录与分页正文，见[对话历史读取](context-and-skills.md#对话历史读取) |
 | history_read | id、value=offset | runtime | 读当前来源的压缩归档，每次 4000 字符 |
 | site_memory_* / global_memory_* | 模型侧 `site_memory`/`global_memory` + op=read/write/delete/clear | runtime | 网站与全局长期记忆，见 [上下文](context-and-skills.md) |
 | read_references | value=2–8 个 `{action:site_memory/global_memory/skill_read, id}`（也接受 *_read），不重复，无 id/expected | runtime | 只读批量参考资料；沿用单条读取与来源分区，逐项返回错误，停止或代次变化不再读后续项 |

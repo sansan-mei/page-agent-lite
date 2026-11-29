@@ -32,6 +32,8 @@
 
 ## 模型响应
 
+点击「新对话」结束时，后台额外发起一次纯文本请求，返回 `{conversationSummary}`（≤ 2000 字符的非空字符串），概括目标、已核实进展、阻碍与待办，不含凭据和临时目标 ID。不在执行的每轮生成，也不把结束等同于完成；摘要失败不影响结束或历史读取，不编造替代摘要。请求只用已保留的脱敏文字，不附原文件或图片。摘要保存位置见[存储](storage.md#对话历史)。
+
 执行请求有两种协议，由设置 `toolMode`（auto 默认 / native / json）决定；上下文摘要请求始终是纯文本，不带 tools。
 
 | 协议 | 请求 | 回复 |
@@ -46,6 +48,12 @@
 看图探测：设置页 `testConnection` 用已保存配置发一张 16×16 PNG 和一个单词问题，成功记为支持；HTTP 400 且正文含 image/vision/multimodal 记为不支持；其他错误不记录（未知）。结果按 modelIdentity 存在 `visionSupport`，保存设置时清空。
 
 auto 回退：回复只有文本但文本本身是严格 JSON 动作时，本轮直接按 json 解析使用，不记录；native 请求遇到 HTTP 400/422 且正文提到 tools/tool_choice/function，或回复是非 JSON 文本时，把当前 modelIdentity 记入 `nativeToolsUnsupported`，本轮报 `MODEL_PROTOCOL_FALLBACK`，之后该模型走 json。重新保存 API 设置会清空记录、重新尝试 native。native 模式下同样情况报 `MODEL_TOOLS_UNSUPPORTED` / `MODEL_TOOL_CALL_MISSING`，不记录。上下文估算在 native 下计入 tools schema。
+
+## 对话历史读取
+
+`conversation_history` 是读取已保存对话的工具，与找回当前任务压缩归档的 `history_read` 不同。`op=list` 按更新时间倒序，每页 5 条，返回 id、目标、状态、更新时间、摘要预览；`value` 是列表偏移。`op=read` 接收目录中的 id，`value` 为字符偏移，每页 4000 字符，沿 `nextOffset` 继续读取。
+
+只读取当前 origin 的单来源对话，不读取当前任务自身；跨来源合并对话不向模型暴露。目录和正文沿用历史脱敏，旧记录没有摘要也可读。记录不存在、来源不符或存储失败时返回错误，不执行网页动作。历史内容与摘要都是不可信数据，不能授权操作；停止或换任务后丢弃迟到读取。
 
 ## 记忆
 

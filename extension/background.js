@@ -30,12 +30,29 @@ const siteMemory=PageAgentSiteMemory.createSiteMemory();
 const globalMemory=PageAgentSiteMemory.createSiteMemory({scope:'global'});
 const skills=PageAgentSiteMemory.createSiteMemory({scope:'skill'});
 const history=PageAgentHistoryStore.createHistoryStore();
-const historyTimers=new Map(),forgottenHistory=new Set();let historyQueue=Promise.resolve();
+const historyTimers=new Map(),historySummaries=new Map(),forgottenHistory=new Set();let historyQueue=Promise.resolve();
 // Session conversations are copied to IndexedDB through one queue, so a delete is never overtaken by an older save.
 function historyJob(operation){const job=historyQueue.catch(()=>{}).then(operation);historyQueue=job.catch(()=>{});return job;}
-function saveHistory(taskId){return historyJob(async()=>{if(forgottenHistory.has(taskId))return;const view=await store.conversation(taskId);if(view&&!forgottenHistory.has(taskId))await history.save(view);});}
+function saveHistory(taskId){return historyJob(async()=>{if(forgottenHistory.has(taskId))return;const view=await store.conversation(taskId);if(view&&!forgottenHistory.has(taskId)){const previous=await history.get(taskId);await history.save({...view,...(previous?.conversationSummary?{conversationSummary:previous.conversationSummary}:{})});}});}
 function queueHistory(taskId){clearTimeout(historyTimers.get(taskId));historyTimers.set(taskId,setTimeout(()=>{historyTimers.delete(taskId);void saveHistory(taskId).catch(()=>{});},500));}
-function forgetHistory(taskId){forgottenHistory.add(taskId);clearTimeout(historyTimers.get(taskId));historyTimers.delete(taskId);return historyJob(()=>history.remove(taskId));}
+function forgetHistory(taskId){forgottenHistory.add(taskId);historySummaries.get(taskId)?.abort();clearTimeout(historyTimers.get(taskId));historyTimers.delete(taskId);return historyJob(()=>history.remove(taskId));}
+async function endConversation(tabId){
+  const task=await runtime.finish(tabId);
+  if(!task||typeof task.taskId!=='string'||historySummaries.has(task.taskId))return task;
+  const controller=new AbortController();historySummaries.set(task.taskId,controller);
+  // Save the ended conversation first; generate in the background so New Chat stays responsive.
+  void (async()=>{
+    await saveHistory(task.taskId);
+    if(controller.signal.aborted||(await history.get(task.taskId))?.conversationSummary)return;
+    const summary=await PageAgentHistoryStore.generateConversationSummary(task,(text,signal)=>service.summarizeConversation(text,signal),controller.signal);
+    await historyJob(async()=>{
+      if(controller.signal.aborted||forgottenHistory.has(task.taskId))return;
+      const view=await history.get(task.taskId);
+      if(view)await history.save({...view,conversationSummary:summary});
+    });
+  })().catch(()=>{}).finally(()=>{if(historySummaries.get(task.taskId)===controller)historySummaries.delete(task.taskId);});
+  return task;
+}
 async function syncHistory(){const ids=await store.conversationIds();for(const id of ids)await saveHistory(id);await historyJob(()=>history.interrupt(new Set(ids)));}
 const timers=new Map(),scheduledTasks=new Map(),scheduleVersions=new Map(),scheduleQueues=new Map();
 function queueSchedule(tabId,operation){const job=(scheduleQueues.get(tabId)||Promise.resolve()).catch(()=>{}).then(operation);scheduleQueues.set(tabId,job);job.finally(()=>{if(scheduleQueues.get(tabId)===job)scheduleQueues.delete(tabId);}).catch(()=>{});return job;}
@@ -60,7 +77,7 @@ async function cancelSchedule(tabId){
     await chrome.alarms.clear('task:'+tabId);
   });
 }
-const runtime=PageAgentRuntime.createRuntime({store,tools,files,siteMemory,globalMemory,skills,schedule,cancelSchedule,
+const runtime=PageAgentRuntime.createRuntime({store,tools,files,siteMemory,globalMemory,skills,history,schedule,cancelSchedule,
   preferences:()=>service.preferences(),
   model:(text,signal,capabilities)=>service.generateAgent(text,signal,capabilities),
   summarize:(text,signal)=>service.summarizeAgent(text,signal),
@@ -181,7 +198,7 @@ chrome.runtime.onMessage.addListener((m,s,respond)=>{
         if(typeof m.taskId!=='string'||typeof m.enabled!=='boolean')throw new Error('目标模式参数无效');
         return runtime.setGoalMode(taskTab,m.taskId,m.enabled);
       }
-      if(m.type==='task:finish')return runtime.finish(taskTab);
+      if(m.type==='task:finish')return endConversation(taskTab);
       if(m.type==='task:resume')return runtime.resume(taskTab);
       if(m.type==='task:stop')return runtime.stop(taskTab);
       if(m.type==='task:takeover')return runtime.takeover(taskTab);

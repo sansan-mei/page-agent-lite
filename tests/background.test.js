@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');
 const flush=()=>new Promise(r=>setImmediate(r));
-async function fixture(registered=[],storeExtra={},runtimeExtra={},historyExtra={}){
+async function fixture(registered=[],storeExtra={},runtimeExtra={},historyExtra={},serviceExtra={}){
  let listener,removed,permissionRemoved,updated,sessionChanged;const calls=[];
  const runtime={async getGlobalMemory(){return {scope:'global',version:0,notes:[]};},async editGlobalMemory(p){calls.push(['global-change',p]);return {version:1};},async recover(){},async get(id){calls.push(['get',id]);return {taskId:'t'};},async submit(id,goal){calls.push(['submit',id,goal]);return {taskId:'new'};},async finish(id){calls.push(['finish',id]);return {status:'ended'};},async stop(id){calls.push(['stop',id]);},async remove(){calls.push(['remove']);},async memberClosed(id){calls.push(['member-closed',id]);},async changeOrigins(id,p){calls.push(['scope-change',id,p]);return {status:'paused'};},async reviewPermissions(){calls.push(['review-permissions']);},async navigationChanged(id){calls.push(['navigation-changed',id]);},async tick(){},...runtimeExtra};
  const chrome={runtime:{id:'test',getURL:p=>'chrome-extension://test/'+p,onMessage:{addListener(fn){listener=fn;}},async openOptionsPage(){calls.push(['options']);}},
@@ -8,9 +8,9 @@ async function fixture(registered=[],storeExtra={},runtimeExtra={},historyExtra=
  scripting:{async getRegisteredContentScripts(){return registered;},async unregisterContentScripts({ids}){calls.push(['unregister',...ids]);},async executeScript(){calls.push(['inject']);}},
  alarms:{async create(){},async clear(){},onAlarm:{addListener(){}}},
  tabs:{onUpdated:{addListener(fn){updated=fn;}},onRemoved:{addListener(fn){removed=fn;}}},action:{onClicked:{addListener(){}}}};
- vm.runInNewContext(fs.readFileSync('extension/background.js','utf8'),{chrome,URL,setTimeout,clearTimeout,importScripts(){},
-  PageAgentCore:{},PageAgentSiteMemory:{createSiteMemory(){return {};}},PageAgentBackend:{createService(){return {async init(){},async handle(){return 'service';}};}},
-  PageAgentHistoryStore:{createHistoryStore(){return {async list(){calls.push(['history-list']);return [{taskId:'saved'}];},async get(id){calls.push(['history-get',id]);return id==='saved'?{taskId:'saved'}:null;},async save(view){calls.push(['history-save',view.taskId]);},async remove(id){calls.push(['history-remove',id]);},async interrupt(ids){calls.push(['history-interrupt',[...ids]]);},...historyExtra};},snapshot:view=>({...view,snapshot:true})},
+ vm.runInNewContext(fs.readFileSync('extension/background.js','utf8'),{chrome,URL,AbortController,setTimeout,clearTimeout,importScripts(){},
+  PageAgentCore:{},PageAgentSiteMemory:{createSiteMemory(){return {};}},PageAgentBackend:{createService(){return {async init(){},async handle(){return 'service';},...serviceExtra};}},
+  PageAgentHistoryStore:{generateConversationSummary:require('../extension/history-store.js').generateConversationSummary,createHistoryStore(){return {async list(){calls.push(['history-list']);return [{taskId:'saved'}];},async get(id){calls.push(['history-get',id]);return id==='saved'?{taskId:'saved'}:null;},async save(view){calls.push(['history-save',view.taskId]);},async remove(id){calls.push(['history-remove',id]);},async interrupt(ids){calls.push(['history-interrupt',[...ids]]);},...historyExtra};},snapshot:view=>({...view,snapshot:true})},
   PageAgentTaskStore:{createTaskStore(){return {async migrate(){},async conversation(){return null;},...storeExtra};}},
   PageAgentBrowserTools:{createBrowserTools(){return {async inject(){calls.push(['tools.inject']);}};}},
   PageAgentUploadFiles:{createStore(){return {};}},PageAgentRuntime:{createRuntime(){return runtime;}}});await flush();
@@ -167,4 +167,23 @@ test('file upload decisions and removal are restricted to the trusted sidepanel 
  const revoke={type:'task:file-revoke',tabId:1,taskId:'t'};
  assert.equal((await f.send(revoke,{id:'test',url:'https://a.test',frameId:0,tab:{id:1}})).ok,false);
  assert.equal((await f.send(revoke,panel)).ok,true);assert.deepEqual(JSON.parse(JSON.stringify(forwarded.at(-1))),['revoke',7,{taskId:'t'}]);
+});
+
+
+test('New Chat generates one asynchronous ended summary and saves it; deletion cancels late writes',async()=>{
+ for(const remove of [false,true]){
+  const ended={taskId:'ended',origin:'https://a.test',goal:'Work',status:'ended',results:[],events:[]};
+  const records=new Map();let resolve,signal,count=0;
+  const f=await fixture([],{async conversation(){return ended;}},{async finish(){return ended;},async get(){return ended;}},
+   {async get(id){return records.get(id)||null;},async save(v){records.set(v.taskId,structuredClone(v));},async remove(id){records.delete(id);}},
+   {async summarizeConversation(text,s){count++;signal=s;return new Promise(r=>resolve=r);}});
+  await f.send({type:'task:get',tabId:1},panel);assert.equal(count,0);
+  const response=await f.send({type:'task:finish',tabId:1},panel);assert.equal(response.value.status,'ended');
+  while(!resolve)await flush();assert.equal(count,1);
+  await f.send({type:'task:finish',tabId:1},panel);assert.equal(count,1);
+  if(remove){await f.send({type:'task:clear',tabId:1},panel);assert.equal(signal.aborted,true);}
+  resolve({text:'{"conversationSummary":"Work ended with remaining tasks"}'});for(let i=0;i<8;i++)await flush();
+  if(remove)assert.equal(records.has('ended'),false);else assert.equal(records.get('ended').conversationSummary,'Work ended with remaining tasks');
+  if(!remove){f.sessionChanged({'taskRoot:ended':{newValue:ended}},'session');await new Promise(r=>setTimeout(r,550));assert.equal(records.get('ended').conversationSummary,'Work ended with remaining tasks','later task snapshots keep the generated summary');}
+ }
 });

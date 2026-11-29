@@ -48,7 +48,7 @@
     while (JSON.stringify(next).length > size) next.shift();
     return next;
   }
-  function createRuntime({store, tools, siteMemory=null, globalMemory=null, model, summarize, review=null, skills=null, identity=async()=>null, protocol=async()=>'json', scriptAccess=async()=>({permission:false,api:false,available:false}), images=null, files=null, fileModelTarget=null, preferences, schedule, cancelSchedule, uuid = () => crypto.randomUUID(), now = () => Date.now(), recognitionBackoff=1000}) {
+  function createRuntime({store, tools, siteMemory=null, globalMemory=null, model, summarize, review=null, skills=null, history=null, identity=async()=>null, protocol=async()=>'json', scriptAccess=async()=>({permission:false,api:false,available:false}), images=null, files=null, fileModelTarget=null, preferences, schedule, cancelSchedule, uuid = () => crypto.randomUUID(), now = () => Date.now(), recognitionBackoff=1000}) {
     let globalEpoch=0,globalEditing=false,globalEditQueue=Promise.resolve();
     const PLAN_RETRIES=2; // consecutive INVALID_PLAN results returned to the model before pausing
     const SITE_NOTES_INLINE_CHARS=2000;
@@ -105,7 +105,7 @@
     function forgetSiteContext(t){
       forgetPlanContext(t);
       t.contextSummary=null;t.contextUsage=null;t.compactionGuard=false;
-      const keep=r=>!r.action?.startsWith('site_memory_')&&r.action!=='history_read';
+      const keep=r=>!r.action?.startsWith('site_memory_')&&r.action!=='history_read'&&!['conversation_list','conversation_read'].includes(r.action);
       t.results=(t.results||[]).filter(keep);
       t.contextArchive=(t.contextArchive||[]).map(a=>({...a,results:a.results.filter(keep)}));
     }
@@ -642,7 +642,7 @@
     const caps=t=>t?.goalMode===true?{verify:5,recovery:5,help:3,noChange:6,hops:10,reads:8}:{verify:2,recovery:2,help:3,noChange:3,hops:6,reads:6};
     // Reads (screenshots, scripts, observe, notes) change nothing; repeating one with the same answer and no page
     // action in between is a loop even when every call succeeds, e.g. view_image ↔ run_script returning [] again.
-    const READS=new Set(['observe','view_image','run_script','history_read','skill_read','read_references','site_memory_read','global_memory_read']);
+    const READS=new Set(['observe','view_image','run_script','history_read','conversation_list','conversation_read','skill_read','read_references','site_memory_read','global_memory_read']);
     const READ_LOOP_HINT=3;
     function readRepeats(t){
       const seen=new Set();let repeats=0,hinted=false;
@@ -935,7 +935,7 @@
             if(target?.tag!=='input'||target.type!=='file')throw new Error('upload_file 需要当前快照的 input[type=file] 目标；上传按钮不能代替文件输入框，请重新观察');
           }
         }catch(error){throw invalidPlan(error,planText);}
-        if(task.origin==='browser'&&!['navigate','tab_switch','done','pause'].includes(plan.action)){await pause(task,'请提供要打开的网站；当前标签页不支持网页操作','access');return;}
+        if(task.origin==='browser'&&!['navigate','tab_switch','done','pause','conversation_list','conversation_read'].includes(plan.action)){await pause(task,'请提供要打开的网站；当前标签页不支持网页操作','access');return;}
         if(plan.subgoals!==undefined){
           const updates=plan.subgoals.map(g=>{
             const checks=g.checks?bindPlan(g.checks,snap):[],verification=checks.length?G.evaluate(checks,snap):null;
@@ -986,6 +986,12 @@
         if(plan.action==='tab_switch'){await switchAction(task,plan,call);return;}
         if(plan.action==='tab_open'){await openTabAction(task,plan,call,live);return;}
         if(plan.action==='tab_close'){await closeTabAction(task,plan,call,live);return;}
+        if(['conversation_list','conversation_read'].includes(plan.action)){
+          const H=typeof module!=='undefined'?require('./history-store.js'):root.PageAgentHistoryStore;
+          let result;try{result=await H.modelRead(history,task.origin,plan,task.taskId);}catch{result={error:'对话历史读取失败，请稍后重试'};}
+          if(!await live())return;
+          await update(tabId,token,t=>{t.phase='observe';t.results=t.results.concat({...call,action:plan.action,result});event(t,'读取对话历史');});return;
+        }
         if(plan.action==='history_read'){
           const archive=task.contextArchive?.find(a=>a.id===plan.id),offset=plan.value||0;
           const text=archive?JSON.stringify(archive.results):null;

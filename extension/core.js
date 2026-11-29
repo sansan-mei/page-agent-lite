@@ -11,7 +11,7 @@ const agentToolRegistry=(()=>{
  const records=Object.create(null);
  const add=(names,policy)=>{for(const name of names)records[name]=Object.freeze({route:'runtime',effect:'read',target:'none',timeout:false,guard:false,...policy});};
  add(['done','pause','request_sensitive_access'],{effect:'control'});
- add(['observe','verify','history_read','skill_read','read_references'],{});add(['wait'],{timeout:true});
+ add(['observe','verify','history_read','conversation_list','conversation_read','skill_read','read_references'],{});add(['wait'],{timeout:true});
  // view_image: runtime-handled read; the area comes from a snapshot target or the viewport, never from coordinates.
  add(['view_image'],{});
  // click_point: one real click at {x,y} of the latest viewport screenshot; the runtime checks and converts the point,
@@ -40,6 +40,7 @@ function agentToolNames(){return Object.keys(agentToolRegistry);}
 // validation, so execution, stored results and the side panel keep registry names. Registry names stay
 // accepted from the model as aliases.
 const agentToolGroups=Object.freeze({
+ conversation_history:Object.freeze({ops:Object.freeze({list:'conversation_list',read:'conversation_read'})}),
  click:Object.freeze({fallback:'click',ops:Object.freeze({double:'double_click',right:'right_click'})}),
  tab:Object.freeze({ops:Object.freeze({switch:'tab_switch',open:'tab_open',close:'tab_close'})}),
  site_memory:Object.freeze({ops:Object.freeze({read:'site_memory_read',write:'site_memory_write',delete:'site_memory_delete',clear:'site_memory_clear'})}),
@@ -348,6 +349,7 @@ function agentPlan(raw,snap){
  if(['fill','select'].includes(p.action)&&(typeof p.value!=='string'||p.value.length>4000))throw new Error('填写内容无效');
  if(['tab_switch','tab_close'].includes(p.action)&&(typeof p.id!=='string'||!(p.action==='tab_switch'?/^(tab[0-9]{1,3}|open[0-9]{1,2})$/:/^tab[0-9]{1,3}$/).test(p.id)||p.value!==undefined||p.expected!==undefined))throw new Error('标签页标识无效');
  if(p.action==='tab_open'&&p.expected!==undefined)throw new Error('打开标签页不支持预期条件');
+ if(['conversation_list','conversation_read'].includes(p.action)&&(p.value!==undefined&&(!Number.isSafeInteger(p.value)||p.value<0)||p.action==='conversation_read'&&(typeof p.id!=='string'||! /^[a-zA-Z0-9_-]{1,100}$/.test(p.id))||p.action==='conversation_list'&&p.id!==undefined||p.expected!==undefined))throw new Error('对话历史读取参数无效');
  if(p.progress!==undefined&&(typeof p.progress!=='string'||!p.progress.trim()||p.progress.length>3000))throw new Error('任务进度笔记无效或超过 3000 字符');
  if(p.handoff!==undefined&&(!['tab_switch','tab_open'].includes(p.action)||typeof p.handoff!=='string'||!p.handoff.trim()||p.handoff.length>2000))throw new Error('交接笔记无效或超过 2000 字符');
  if(p.action==='navigate'||p.action==='tab_open'){

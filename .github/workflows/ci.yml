@@ -42,6 +42,7 @@ jobs:
           npx playwright install --with-deps chromium
           export GITHUB_ACTIONS=true CI=true
           xvfb-run -a node scripts/browser-smoke.cjs
+          node scripts/history-tools-smoke.cjs
           node scripts/upload-file-smoke.cjs
           node scripts/upload-extension-smoke.cjs
           node scripts/pdf-input-smoke.cjs

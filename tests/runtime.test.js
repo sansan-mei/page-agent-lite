@@ -1034,3 +1034,21 @@ test('restoring browser access can resume an already remembered frame without gr
  const result=await f.runtime.changeOrigins(1,{taskId:t.taskId,expectedRevision:1,origin:'https://embedded.test',action:'add',rememberFrame:true});
  assert.equal(saved,1);assert(!result.allowedOrigins.includes('https://embedded.test'));assert.deepEqual(result.rememberedFrameOrigins,['https://embedded.test']);
 });
+
+
+test('history tool results reach the next request without page execution',async()=>{
+ let calls=0;const inputs=[];
+ const f=fixture({history:{async list(){return [{taskId:'old',origin:'https://example.test',origins:['https://example.test'],goal:'Earlier goal',conversationSummary:'Earlier summary'}];}},model:async text=>{
+  inputs.push(JSON.parse(text));return {text:JSON.stringify(++calls===1?{action:'conversation_history',op:'list',reply:'Find earlier work'}:{action:'done',reply:'Found it'})};
+ }});
+ await f.runtime.start(1,'Read earlier work');await f.runtime.tick(1);
+ let t=await f.runtime.get(1);assert.equal(t.results.at(-1).result.items[0].summary,'Earlier summary');assert.equal(f.executed.length,0);
+ await f.runtime.tick(1);t=await f.runtime.get(1);assert.equal(inputs[1].results.at(-1).result.items[0].summary,'Earlier summary');
+});
+
+test('stopping during history lookup drops late records',async()=>{
+ let enter,release;const started=new Promise(r=>enter=r),blocked=new Promise(r=>release=r);
+ const f=fixture({history:{async list(){enter();await blocked;return [{taskId:'old',origin:'https://example.test',goal:'Late private record'}];}},model:async()=>({text:JSON.stringify({action:'conversation_history',op:'list',reply:'Read'})})});
+ await f.runtime.start(1,'Read');const ticking=f.runtime.tick(1);await started;await f.runtime.stop(1);release();await ticking;
+ const t=await f.runtime.get(1);assert.equal(t.status,'stopped');assert.ok(!JSON.stringify(t).includes('Late private record'));
+});
