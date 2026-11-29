@@ -170,14 +170,16 @@
       try{
         dispatched=true;let interaction;
         // Only an unreachable attempt (nothing dispatched) keeps the target for agent:point; a dispatched synthetic event is never re-sent.
-        try{interaction=C.agentExecute(plan,captured,document);}catch(error){if(error.code==='SYNTHETIC_UNREACHABLE')lastAction=aimed;throw error;}
+        try{interaction=await C.agentExecute(plan,captured,document,message.uploadFiles);message.uploadFiles=null;}catch(error){if(error.code==='SYNTHETIC_UNREACHABLE')lastAction=aimed;throw error;}
         const changed=await settle(before,target),verification=C.agentVerify(plan,captured);
         const r=report(message.operationId,expected,changed,verification?{actual:verification.actual??null}:interaction||null);
         // pageChange is internal: the background uses it for the trusted:true hint and strips it.
         return {...r,verification,navigation:false,pageChange:changed};
-      }finally{executing=false;sensitiveFields=false;}
+      }finally{message.uploadFiles=null;executing=false;sensitiveFields=false;}
     })().then(value=>respond({ok:true,value}),error=>{
+      message.uploadFiles=null;
       const result=T.failure(error,{operationId:message.operationId,documentId,dispatch:dispatched&&error.code!=='STALE'&&!error.beforeDispatch?'unknown':'not_sent'});
+      if(error.uploadSent){result.status='unknown';result.dispatch='sent';result.recovery='observe';}
       respond({ok:false,error:result.message,code:result.code,result});
     });
     return true;

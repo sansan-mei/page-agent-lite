@@ -9,7 +9,7 @@
 | running | 可继续推进 |
 | waiting_page | 等待页面就绪，由事件或 alarm 重试 |
 | waiting_confirmation | 旧版兼容；继续时丢弃待确认动作并重新规划 |
-| paused | 带 `reason` 暂停，如预算耗尽、无进展、结果不确定、`user_takeover`、`scope_changed`、`permission_denied`、`scope_reconciled`、`input`、`script_approval`（待批准脚本）、`real_input_approval`（待批准截图/真实输入）、`tab_access`（待确认读取其他标签页）、`script_stale` / `input_stale`（待批准请求因页面变化作废） |
+| paused | 带 `reason` 暂停，如预算耗尽、无进展、结果不确定、`user_takeover`、`scope_changed`、`permission_denied`、`scope_reconciled`、`input`、`script_approval`（待批准脚本）、`real_input_approval`（待批准截图/真实输入）、`tab_access`（待确认读取其他标签页）、`file_approval`（待批准上传）、`file_stale`（上传请求已过期）、`script_stale` / `input_stale`（待批准请求因页面变化作废） |
 | stopped | 用户停止 |
 | failed | 未恢复的错误 |
 | completed | 模型返回 done（有完成条件时已核实）；回复记入结果，发送即在同一任务继续 |
@@ -118,6 +118,14 @@ pending 是执行所需的完整待执行记录（真实输入的带 `inputKind`
 - 本任务内允许（scope=task）：另写 `{scope:'task', origin, tabId, grantedAt}`。之后同类动作在存储写入的同一步核对授权仍在且 `tabId`、`origin` 与当前执行标签和快照来源一致，一致则不暂停、直接执行（脚本完整代码仍记入结果）；不一致则丢弃授权并照常暂停。同来源的新文档保留授权。真实输入授权还让到不了的目标自动改用真实输入（policy `inputApproval='task'`，见[真实输入](browser-tools.md#真实输入)），没有授权时该回退返回 `REAL_INPUT_APPROVAL_REQUIRED`。
 - 授权清除：侧栏「撤销」、结束任务、清空、新建任务、切换来源（`switchOrigin` 重建记录）、切换执行标签（`switchTab` 置空）；脚本另在 `userScripts` 权限移除时，真实输入另在开关关闭时（设置变更 → `reviewApprovals`，以及每轮检测到关闭时）。停止、接管、补充指令不清除。撤销不影响已写入 pending 的这一次执行。开关关闭时即使已批准也不 attach（`REAL_INPUT_DISABLED`）。
 - 作废：停止、接管、补充指令、结束、导航（暂停中导航记 `script_stale` / `input_stale`）、页面加载、执行标签关闭都会丢弃待批准请求或未派发的已批准动作，结果记作废 code（not_sent）。
+
+## 文件上传批准
+
+`upload_file` 校验文件属于本任务且目标不在跨源框架后，暂停为 `file_approval`，保存 `fileRequest`。只有可信侧栏的 `task:file-approval` 能按 requestId 批准或拒绝；侧栏显示文件名、接收网址与目标标签。仅允许一次，不接受任务级或「始终允许」，其他脚本/调试授权不替代上传批准。
+
+批准后再核对任务、运行代次、标签页、URL、来源、文档和快照目标；写入 `executing` 检查点后才从文件存储读取已批准 ID 的载荷并派发。拒绝记 `FILE_UPLOAD_DENIED`，不得重复请求同一上传。停止、接管、补充指令、导航或页面变化丢弃待批准/未派发的批准请求（`FILE_UPLOAD_DISCARDED` 或过期结果），旧请求不得执行。进入 executing 后中断只读核对或暂停，结果不确定绝不重放。
+
+`task:file-remove` 撤销单个文件，轮换代次、暂停并作废相关请求，删除其原始载荷；不能收回网站已经收到的副本。跨来源保留任务文件元数据作为用户数据，上传批准不随之保留。结束或清空任务清理文件；模型报告 completed 不等于用户结束任务。
 
 ## 批量填写
 

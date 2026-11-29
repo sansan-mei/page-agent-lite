@@ -38,6 +38,7 @@ background.js ── runtime.js ── prompts.js ── backend.js ── 模�
 | `page-pointer.js` | 页面内虚拟指针与高亮，无任务状态、无模型访问 | [网页工具](browser-tools.md) |
 | `sidepanel.*` | 对话、工具卡片、历史、任务范围、接管；没有执行循环 | [使用指南](usage.md) |
 | `options.*`、`management.js`、`global-management.js` | 设置页；网站记忆管理；全局记忆管理 | [使用指南](usage.md) |
+| `upload-files.js` | 可信侧栏/后台共用的上传原文件 session 存储、任务认领、限额与清理；与附图通道独立 | [存储](storage.md) |
 | `attachments.js` | 侧栏附图：类型/大小检查、canvas 压缩为 JPEG（长边 ≤ 1568）、草稿写入 IndexedDB；只在侧栏加载 | [存储](storage.md#任务附图) |
 | `welcome-image.js` | 侧栏主图上传、缩放与同步（设置页和侧栏共用） | [存储](storage.md) |
 | `i18n.js`、`_locales/{zh_CN,en}/messages.json` | 界面文案：`PageAgentI18n.t(key, ...)` 经 `chrome.i18n` 取词（`{1}` 占位，文案不用 `$`），`data-i18n*` 属性翻译静态 HTML；`defaultReplyLanguage()` 按界面语言给出默认回复语言。manifest 名称、说明、工具栏提示用 `__MSG_*__` | [使用指南](usage.md#界面语言) |
@@ -47,7 +48,7 @@ background.js ── runtime.js ── prompts.js ── backend.js ── 模�
 
 ## 消息入口
 
-- 侧栏 → 后台：`task:submit`、`task:resume`、`task:stop`、`task:finish`、`task:clear`、`task:takeover`、`task:choose`、`task:approve`（旧确认兼容）、`task:get`、`task:connect`、`task:history`、`task:history-get`、`task:history-delete`、`task:diagnostics`、`task:scope-change`、`task:members`、`task:member-change`、`task:sensitive-access`、`task:script-approval`、`task:script-revoke`、`task:input-approval`、`task:input-revoke`。
+- 侧栏 → 后台：`task:submit`、`task:resume`、`task:stop`、`task:finish`、`task:clear`、`task:takeover`、`task:choose`、`task:approve`（旧确认兼容）、`task:get`、`task:connect`、`task:history`、`task:history-get`、`task:history-delete`、`task:diagnostics`、`task:scope-change`、`task:members`、`task:member-change`、`task:sensitive-access`、`task:script-approval`、`task:script-revoke`、`task:input-approval`、`task:input-revoke`、`task:file-approval`、`task:file-remove`。
 - 设置页 → 后台：`task:site-memory`、`task:site-memory-change`、`task:global-memory`、`task:global-memory-change`、`task:skills`、`task:skill-change`（只接受 delete/clear；后两者不带 tabId）。
 - 后台 → 内容脚本：`agent:observe`、`agent:execute`、`agent:verify`、`agent:prepare-navigation`、`agent:document`（只读文档 ID 探测）、`agent:frame-guard`（框架可见与遮挡检查）、`agent:consume`（消费顶层快照）、`agent:clear-pointer`。
 
@@ -60,6 +61,8 @@ background.js ── runtime.js ── prompts.js ── backend.js ── 模�
 - 导航要求浏览器主机权限，不再要求逐站加入任务；来源切换自动记录目标并隔离旧站点上下文。读取和操作仍绑定任务当前来源；跨源嵌入框架可沿用用户已记住的顶层来源→框架来源授权，见[网页工具](browser-tools.md#iframe)。
 - `storage.local` 初始化时限定为 `TRUSTED_CONTEXTS`；API 不可用则拒绝初始化。
 - 动作必须在 `agentToolRegistry` 中（冻结对象，运行时不可注册）；内容执行器拒绝 runtime/browser 路由的动作。模型生成的代码只能经 run_script 由 `userScripts` 执行，商店包每次须侧栏批准。
+
+受控上传不新增权限、依赖、原生助手或调试命令。原文件只由可信扩展上下文暂存，按次获批后才发给目标网页；模型只见元数据，见[上传协议](browser-tools.md#受控文件上传)。
 
 ## 生命周期
 

@@ -123,3 +123,12 @@ button { font-size: 12px; padding: 6px 10px; font-weight: 500; }
 #script-setup-close { float: right; text-decoration: none !important; }
 #real-input-setup:not([hidden]) + #script-toggle-setup:not([hidden])::before { content: " · "; }
 #script-grant .inline-link, #input-grant .inline-link, #script-setup .inline-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+#file-approval { padding: 12px; margin: 15px 0; background: #fffbf2; border: 1px solid #ecd8ad; border-radius: 8px; overflow-wrap: anywhere; }
+#file-approval h2 { font-size: 13px; margin: 0 0 8px; }
+#file-approval button { margin: 6px 8px 0 0; }
+.file-list { list-style: none; padding: 0; margin: 6px 0; }
+.file-list li { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.file-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.file-list button { flex-shrink: 0; }
+.composer-actions { flex-wrap: wrap; }

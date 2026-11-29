@@ -1033,5 +1033,32 @@
   },
   "spInputGrant": {
     "message": "本任务已允许截图与真实输入（{1}）"
+  },
+  "spUploadFiles": {
+    "message": "上传文件"
+  },
+  "spUploadFilesHint": {
+    "message": "最多 4 个文件，单个 2 MiB；整个会话合计 3 MiB。"
+  },
+  "spFileApprovalTitle": {
+    "message": "允许上传这些文件？"
+  },
+  "spFileApprovalText": {
+    "message": "选择文件仅授权助手使用该文件；允许后，文件内容将发送到以下网页。"
+  },
+  "spFileRemove": {
+    "message": "移除"
+  },
+  "spFileUnknownType": {
+    "message": "未知类型"
+  },
+  "spFileBusy": {
+    "message": "请等待文件读取完成。"
+  },
+  "spFileLimit": {
+    "message": "每个任务最多 4 个文件，单个 2 MiB，合计 3 MiB。"
+  },
+  "spFileFailed": {
+    "message": "无法保存或移除文件，请检查文件名及整个会话 3 MiB 的限制。"
   }
 }

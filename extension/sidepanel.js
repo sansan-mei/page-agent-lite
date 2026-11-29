@@ -99,6 +99,15 @@
     $('sensitive-confirmation').hidden=!sensitiveRequest;
     $('sensitive-reason').textContent=sensitiveRequest?.text||'';
     $('sensitive-allow').disabled=busy||!sensitiveRequest;$('sensitive-deny').disabled=busy||!sensitiveRequest;
+    const fileRequest=!historyOpen?current?.fileRequest:null;
+    $('file-approval').hidden=!fileRequest;
+    $('file-destination').textContent=fileRequest?.url||'';
+    $('file-target').textContent=fileRequest?.label||'';
+    $('file-request-names').replaceChildren(...(fileRequest?.files||[]).map(file=>{const li=document.createElement('li');li.textContent=file.name;return li;}));
+    for(const id of ['file-approve','file-reject'])$(id).disabled=busy||!fileRequest;
+    renderFileList('task-files',task?.files||[],true);
+    $('upload-files').disabled=!uploadStore||busy||addingFiles||tabId===null;
+    renderFileList('file-drafts',fileDrafts,false);
     // Pending run_script: the full code is shown as text only (never parsed as HTML) before the user decides.
     const scriptRequest=!historyOpen&&current?.status==='paused'&&current?.reason==='script_approval'?current.scriptRequest:null;
     let scriptOrigin='';try{scriptOrigin=scriptRequest?new URL(scriptRequest.url).origin:'';}catch{scriptOrigin='';}
@@ -287,14 +296,14 @@
     $('takeover').disabled=busy;
     $('resume').textContent=task?.reason==='user_takeover'?t('spTakeoverDone'):t('spResume');
     $('stop').hidden=!task||!['running','waiting_page','waiting_confirmation'].includes(task.status);
-    $('resume').hidden=!task||['running','waiting_page','ended'].includes(task.status)||task.reason==='script_approval'&&!!task.scriptRequest||task.reason==='real_input_approval'&&!!task.inputRequest;
+    $('resume').hidden=!!current?.fileRequest||!task||['running','waiting_page','ended'].includes(task.status)||task.reason==='script_approval'&&!!task.scriptRequest||task.reason==='real_input_approval'&&!!task.inputRequest;
     $('stop').disabled=!task||!['running','waiting_page','waiting_confirmation'].includes(task.status);
     $('resume').disabled=busy||!task||['running','waiting_page','ended'].includes(task.status);
     $('finish').disabled=busy||!current||current.status==='ended';
     $('clear').hidden=historyOpen&&(!historyTask||historyTask.taskId!==current?.taskId||historyTask.origin!==current?.origin);
     $('clear').disabled=busy||!current;$('approve').disabled=busy||!pending;
     // A decision card can appear while the conversation is scrolled elsewhere; bring each new one into view once.
-    const prompt=[['frame-access',frameAccess?current.frameAccessRequest.url:null],['tab-access',tabRequest?.id],['script-approval',scriptRequest?.id],['input-approval',inputRequest?.id],['sensitive-confirmation',sensitiveRequest?.id],['choice-form',question?.id],['confirmation',task?.status==='waiting_confirmation'?pending?.operationId||'confirm':null],['browser-target',$('browser-target').hidden?null:current?.browserTarget]].find(([,key])=>key);
+    const prompt=[['file-approval',fileRequest?.id],['frame-access',frameAccess?current.frameAccessRequest.url:null],['tab-access',tabRequest?.id],['script-approval',scriptRequest?.id],['input-approval',inputRequest?.id],['sensitive-confirmation',sensitiveRequest?.id],['choice-form',question?.id],['confirmation',task?.status==='waiting_confirmation'?pending?.operationId||'confirm':null],['browser-target',$('browser-target').hidden?null:current?.browserTarget]].find(([,key])=>key);
     const promptKey=prompt?prompt[0]+':'+prompt[1]:'';
     if(promptKey!==shownPrompt){shownPrompt=promptKey;if(prompt)$(prompt[0]).scrollIntoView?.({block:'end'});}
   }
@@ -329,6 +338,7 @@
       if(tabId===target){task=value;historyTask=null;historyIndex=[];}
       if(type==='task:finish'&&tabId===target){historyOpen=false;if($('instruction').value===previousDraft)$('instruction').value='';$('instruction').focus?.();}
       if(type==='task:submit'&&tabId===target){historyOpen=false;if($('instruction').value===draft)$('instruction').value='';}
+      if(type==='task:submit'&&extra?.files){const sent=new Set(extra.files);fileDrafts=fileDrafts.filter(f=>!sent.has(f.id));}
       // Sent images now belong to the task; only drafts added meanwhile stay in the composer.
       if(type==='task:submit'&&extra?.attachments){const sent=new Set(extra.attachments);drafts=drafts.filter(item=>!sent.has(item.id));renderDrafts();}
     }
@@ -401,7 +411,41 @@
   $('members-refresh').addEventListener('click',()=>void loadMembers());
   $('member-form').addEventListener('submit',event=>{event.preventDefault();const id=Number($('member-candidate').value);if(Number.isInteger(id))void editMembers({action:'join',memberTabId:id},t('spMemberJoined'));});
   $('member-list').addEventListener('click',event=>{const ref=event.target.dataset?.tabRef;if(ref)void editMembers({action:'remove',tabRef:ref},t('spMemberRemoved'));});
-  $('chat').addEventListener('submit',e=>{e.preventDefault();const draft=$('instruction').value;if(!draft.trim())return;if(adding){$('status').textContent=t('spImageBusy');return;}void action('task:submit',{goal:draft.trim(),goalMode:goalOn(),...(drafts.length?{attachments:drafts.map(item=>item.id)}:{})},draft);});
+  $('chat').addEventListener('submit',e=>{e.preventDefault();const draft=$('instruction').value;if(!draft.trim())return;if(addingFiles){$('status').textContent=t('spFileBusy');return;}if(adding){$('status').textContent=t('spImageBusy');return;}void action('task:submit',{goal:draft.trim(),goalMode:goalOn(),...(fileDrafts.length?{files:fileDrafts.map(f=>f.id)}:{}),...(drafts.length?{attachments:drafts.map(item=>item.id)}:{})},draft);});
+  const U=globalThis.PageAgentUploadFiles,uploadStore=U?.createStore(chrome);
+  let fileDrafts=[],addingFiles=false;
+  function renderFileList(id,files,claimed){
+    const box=$(id);box.hidden=!files.length;box.replaceChildren();
+    for(const file of files){
+      const li=document.createElement('li'),label=document.createElement('span'),button=document.createElement('button');
+      label.textContent=`${file.name} · ${file.type||t('spFileUnknownType')} · ${file.size} B`;
+      button.type='button';button.textContent=t('spFileRemove');button.setAttribute('aria-label',t('spFileRemove')+': '+file.name);button.disabled=busy||addingFiles||historyOpen||claimed&&task?.status==='ended';
+      button.addEventListener('click',()=>{if(claimed){if(task)void action('task:file-remove',{taskId:task.taskId,id:file.id});}else void removeFileDraft(file.id);});
+      li.append(label,button);box.append(li);
+    }
+  }
+  async function removeFileDraft(id){
+    if(busy||addingFiles)return;
+    addingFiles=true;render();
+    try{await uploadStore.removeDraft(id);fileDrafts=fileDrafts.filter(f=>f.id!==id);}catch{$('status').textContent=t('spFileFailed');}
+    finally{addingFiles=false;render();}
+  }
+  $('upload-files').addEventListener('click',()=>$('upload-file').click());
+  $('upload-file').addEventListener('change',()=>{
+    const files=Array.from($('upload-file').files||[]);$('upload-file').value='';
+    if(!uploadStore||busy||addingFiles||!files.length)return;
+    addingFiles=true;render();
+    void (async()=>{try{
+      for(const file of files){
+        const attached=ongoingTask()?task.files||[]:[];
+        if(fileDrafts.length+attached.length>=U.PER_TASK||file.size>U.MAX_BYTES||fileDrafts.concat(attached).reduce((n,f)=>n+f.size,0)+file.size>U.MAX_TOTAL_BYTES){$('status').textContent=t('spFileLimit');break;}
+        const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(reader.error);reader.onabort=()=>reject(new Error('aborted'));reader.readAsDataURL(file);});
+        const item=await uploadStore.putDraft({id:'file_'+crypto.randomUUID().replace(/-/g,''),name:file.name,type:file.type,size:file.size,lastModified:file.lastModified,data});
+        fileDrafts.push(item);
+      }
+    }catch{$('status').textContent=t('spFileFailed');}finally{addingFiles=false;render();}})();
+  });
+  for(const [id,allow] of [['file-approve',true],['file-reject',false]])$(id).addEventListener('click',()=>{if(task?.fileRequest)void action('task:file-approval',{taskId:task.taskId,requestId:task.fileRequest.id,allow,scope:'once'});});
   // Task images: compressed and stored as drafts in IndexedDB here; only their ids go with the next send.
   const A=globalThis.PageAgentAttachments;let drafts=[],adding=false;
   const imageRoom=()=>A.PER_TASK-drafts.length-(ongoingTask()?task.attachments?.length||0:0);

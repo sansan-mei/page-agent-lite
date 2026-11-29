@@ -141,6 +141,8 @@
       return {...T.result({...base,status:'unknown',dispatch:'sent',scope:'dispatch',code:moved?'DOCUMENT_CHANGED':'POINT_CLICKED',recovery:'observe',observed:target,message:'已按截图坐标发送真实点击；重新读取页面核对效果，不重复点击'}),navigation:moved};
     }
     async function execute(tabId,pending,policy=null,live=null){
+      if(pending.plan?.action==='upload_file'&&(pending.frameRoute||pending.expected?.some(c=>c.target?.frame?.startsWith('remote:'))))return T.result({operationId:pending.operationId,documentId:pending.documentId,status:'unsupported',dispatch:'not_sent',scope:'dispatch',code:'UPLOAD_FRAME_UNSUPPORTED',recovery:'replan',message:'跨源框架暂不支持文件上传'});
+      if(pending.plan?.action==='upload_file'&&(pending.fileApproved!==true||typeof policy?.taskId!=='string'||!policy.taskId||!Array.isArray(pending.plan.value)||!pending.plan.value.length||pending.plan.value.length>4||new Set(pending.plan.value).size!==pending.plan.value.length||pending.plan.value.some(id=>typeof id!=='string'||!/^file_[a-zA-Z0-9_-]{1,64}$/.test(id))||!Array.isArray(policy?.uploadFiles)||policy.uploadFiles.length!==pending.plan.value.length||policy.uploadFiles.some((f,i)=>!f||f.id!==pending.plan.value[i])))return T.result({operationId:pending.operationId,documentId:pending.documentId,status:'not_satisfied',dispatch:'not_sent',scope:'dispatch',code:'UPLOAD_NOT_APPROVED',recovery:'replan',message:'缺少已批准的文件载荷'});
       if(pending.plan?.action==='navigate')return navigate(tabId,pending,policy,live);
       if(pending.plan?.action==='click_point')return pointClick(tabId,pending,policy,live);
       // run_script runs through userScripts after the runtime's approval step (auto-approved only in the developer build).
@@ -148,8 +150,9 @@
       // trusted:true goes only through real input; a frame-routed target reports not sent.
       if(pending.plan?.trusted===true)return realInput(tabId,pending,policy,live,T.result({operationId:pending.operationId,documentId:pending.documentId,status:'unsupported',dispatch:'not_sent',scope:'dispatch',code:'REAL_INPUT_NOT_SENT',recovery:'replan',message:'未发送真实输入'}),'trusted');
       if(pending.frameRoute||pending.expected?.some(c=>c.target?.frame?.startsWith('remote:')))return F.execute(tabId,pending,policy,live,{checkOrigin,call,observe});
+      if(pending.plan?.action==='upload_file'){await checkOrigin(tabId,policy);if(live&&!await live())throw Object.assign(new Error('上传请求已取消'),{code:'CANCELLED'});}
       let synthetic;
-      try{synthetic=T.normalize(await call(tabId,{type:'agent:execute',...pending,sensitiveFields:policy?.sensitiveFields===true}),{operationId:pending.operationId,documentId:pending.documentId});}catch(error){
+      try{synthetic=T.normalize(await call(tabId,{type:'agent:execute',...pending,sensitiveFields:policy?.sensitiveFields===true,...(pending.plan?.action==='upload_file'?{uploadFiles:policy.uploadFiles}:{})}),{operationId:pending.operationId,documentId:pending.documentId});}catch(error){
         if(error.code==='SYNTHETIC_UNREACHABLE'&&error.result)return realInput(tabId,pending,policy,live,error.result,'unreachable');
         if(error.code)throw error;
         // A lost response does not tell us whether the click succeeded. Reconnect

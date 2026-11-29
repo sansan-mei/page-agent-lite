@@ -27,6 +27,8 @@ git diff --check
 |---|---|
 | `scripts/browser-smoke.cjs` | 完整扩展链路：内部页对话与目标授权、任务、填写/点击、翻页、导航与跨来源、宫格图块只改 class 时回报 `TARGET_VISUAL_CHANGED` 且不重复点击、等待阶段 worker 终止、丢回执不重发、记忆与浏览器重启、历史、范围、成员关闭、诊断 |
 | `scripts/page-read-smoke.cjs` | 分页/查找、区域读取与核对、敏感字段排除、离屏点击 |
+| `scripts/upload-file-smoke.cjs` | 真实 DOM + 消息 stub：原生 File/DataTransfer 与文件字节、input/change、可见/关联隐藏/包装上传控件、同源 iframe、旧快照、accept/multiple 与目标变化；不证明线上网站接收成功 |
+| `scripts/upload-extension-smoke.cjs` | 临时 profile 加载真实 MV3 扩展与本机模型/上传 stub：侧栏选文件、元数据模型输入、上传前批准、拒绝不上传、重新批准、executing 检查点、一次 multipart 请求与二进制校验、窄侧栏无横向溢出 |
 | `scripts/form-input-smoke.cjs` | 原生 setter、beforeinput 取消、回滚、节点替换、值清洗、敏感字段授权与旧快照拒绝 |
 | `scripts/aria-select-smoke.cjs` | listbox 分组、同名选项、ARIA 状态核对 |
 | `scripts/editable-smoke.cjs` | 纯文本 contenteditable |
@@ -38,17 +40,21 @@ git diff --check
 | `scripts/input-smoke.cjs`、`wheel-smoke.cjs`、`svg-click-smoke.cjs`、`page-pointer-smoke.cjs` | 按键/双击/右键、滚轮、SVG 命中点击、虚拟指针常驻、移动途中换目标/重复定位、到达后点击反馈、滚动/缩放/清理与减少动态效果 |
 | `scripts/ui-preview.cjs` | 用合成数据生成 README 预览图，检查 320/390/480px 侧栏无横向溢出；`PAGE_AGENT_LOCALE=en` 渲染英文界面到 `tests/browser-output/en/`，不覆盖 `docs/assets` |
 
-- 除 `browser-smoke.cjs` 和 `cross-origin-extension-smoke.cjs` 外，组件脚本用真实 DOM + Chrome 消息 stub，不是完整扩展。
+- 除 `browser-smoke.cjs`、`cross-origin-extension-smoke.cjs` 和 `upload-extension-smoke.cjs` 外，组件脚本用真实 DOM + Chrome 消息 stub，不是完整扩展。
 - `browser-smoke.cjs`：CI 中用 xvfb 运行；本机加 `--local` 无窗口运行并允许未提交源码。只在临时复制的 manifest 里注入 loopback 权限，fixture 预置主机权限。
 - 环境变量：`PAGE_AGENT_CHROMIUM` 指定浏览器；`PAGE_AGENT_SMOKE_OUTPUT` 指定输出目录（默认 `tests/browser-output/`，不提交）。使用临时 profile，不碰用户配置。
 - 侧栏文档在测试标签页打开，不是原生侧栏。
 - 界面翻译：`tests/i18n.test.js` 校验两份 `messages.json` 键与占位符一致、页面与脚本引用的键都存在、英文界面下侧栏/设置页无中文静态文案、默认回复语言跟随界面语言且不覆盖已保存值；其余 UI 测试用 `tests/i18n-helper.js` 以 zh_CN 文案运行。
 
+上传专项 Node 用例：`tests/upload-files.test.js` 检查暂存校验、限额与任务归属；`tests/file-upload-runtime.test.js` 检查批准前不读字节、仅单次批准、拒绝/过期/外任务文件、停止/接管/导航/补充指令/撤销、迟到读取不派发、worker 恢复不重放与跨来源重新批准。实际执行结果另行报告。
+
 ## CI
 
-`.github/workflows/ci.yml`：`test` job 跑 `node --check extension/*.js` 和 `npm test`；`smoke` job 安装 Playwright Chromium 跑 `browser-smoke.cjs`，上传 `tests/browser-output/`。`.github/workflows/pages.yml` 只部署 `site/` 宣传页，不跑测试。`.github/workflows/release.yml` 在推送 `v*` tag 时用 `scripts/release-check.cjs` 核对版本与 CHANGELOG，再跑 `npm test` 后打包发布。
+`.github/workflows/ci.yml`：`test` job 跑 `node --check extension/*.js` 和 `npm test`；`smoke` job 安装 Playwright Chromium 跑 `browser-smoke.cjs`、`upload-file-smoke.cjs` 和 `upload-extension-smoke.cjs`，上传 `tests/browser-output/`。`.github/workflows/pages.yml` 只部署 `site/` 宣传页，不跑测试。`.github/workflows/release.yml` 在推送 `v*` tag 时用 `scripts/release-check.cjs` 核对版本与 CHANGELOG，再跑 `npm test` 后打包发布。
 
 ## 尚未验证
+
+- 受控上传：原生侧栏位置与系统文件选择器、结束/清空后的真实存储清理、跨源框架拒绝、线上网站接收及真实模型端到端尚未验证。上传事件为合成事件（`isTrusted=false`）；只接受真实用户事件或原生选择器交互的网站需手动上传，合成站点 smoke 不证明这些网站兼容。
 
 - 跨源 iframe：原生权限弹窗、线上支付组件、重定向/嵌套框架与真实模型端到端；合成站点 smoke 不替代真实支付页验收。
 

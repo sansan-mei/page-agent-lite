@@ -13,7 +13,7 @@ async function fixture(registered=[],storeExtra={},runtimeExtra={},historyExtra=
   PageAgentHistoryStore:{createHistoryStore(){return {async list(){calls.push(['history-list']);return [{taskId:'saved'}];},async get(id){calls.push(['history-get',id]);return id==='saved'?{taskId:'saved'}:null;},async save(view){calls.push(['history-save',view.taskId]);},async remove(id){calls.push(['history-remove',id]);},async interrupt(ids){calls.push(['history-interrupt',[...ids]]);},...historyExtra};},snapshot:view=>({...view,snapshot:true})},
   PageAgentTaskStore:{createTaskStore(){return {async migrate(){},async conversation(){return null;},...storeExtra};}},
   PageAgentBrowserTools:{createBrowserTools(){return {async inject(){calls.push(['tools.inject']);}};}},
-  PageAgentRuntime:{createRuntime(){return runtime;}}});await flush();
+  PageAgentUploadFiles:{createStore(){return {};}},PageAgentRuntime:{createRuntime(){return runtime;}}});await flush();
  return {calls,removed,permissionRemoved,updated,sessionChanged:(...args)=>sessionChanged(...args),send:(m,s)=>new Promise(r=>listener(m,s,r))};
 }
 const panel={id:'test',url:'chrome-extension://test/sidepanel.html',frameId:0};
@@ -148,4 +148,19 @@ test('real-input approval messages reach the runtime only from the side panel wi
  assert.equal((await f.send({type:'task:input-revoke',tabId:3,taskId:'t'},panel)).ok,true);assert.deepEqual(JSON.parse(JSON.stringify(f.calls.at(-1))),['input-revoke',3,{taskId:'t'}]);
  f.calls.length=0;f.sessionChanged({debuggerEnabled:{oldValue:false,newValue:true}},'local');await flush();assert.deepEqual(f.calls,[]);
  f.sessionChanged({debuggerEnabled:{oldValue:true,newValue:false}},'local');await flush();assert.deepEqual(f.calls,[['review-approvals']]);
+});
+
+test('file upload decisions and removal are restricted to the trusted sidepanel and validated before forwarding',async()=>{
+ const forwarded=[];
+ const f=await fixture([],{}, {async resolve(){return 7;},async fileApproval(id,p){forwarded.push(['approve',id,p]);return {};},async removeFile(id,p){forwarded.push(['remove',id,p]);return {};}});
+ const approval={type:'task:file-approval',tabId:1,taskId:'t',requestId:'r',allow:true,scope:'once'};
+ const removal={type:'task:file-remove',tabId:1,taskId:'t',id:'file_a'};
+ for(const sender of [{...panel,id:'other'},{...panel,frameId:1},{...panel,url:'chrome-extension://test/options.html'},{id:'test',url:'https://a.test',frameId:0,tab:{id:1}}]){
+  assert.equal((await f.send(approval,sender)).ok,false);assert.equal((await f.send(removal,sender)).ok,false);
+ }
+ for(const patch of [{scope:'task'},{allow:'yes'},{taskId:null},{requestId:null}])assert.equal((await f.send({...approval,...patch},panel)).ok,false);
+ for(const patch of [{id:null},{taskId:null}])assert.equal((await f.send({...removal,...patch},panel)).ok,false);
+ assert.equal(forwarded.length,0);
+ assert.equal((await f.send(approval,panel)).ok,true);assert.equal((await f.send(removal,panel)).ok,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(forwarded)),[['approve',7,{taskId:'t',requestId:'r',allow:true,scope:'once'}],['remove',7,{taskId:'t',id:'file_a'}]]);
 });

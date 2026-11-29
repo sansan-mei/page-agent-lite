@@ -15,6 +15,8 @@
     script:{request:'scriptRequest',grant:'scriptApproval',reason:'script_approval',stale:'script_stale',noun:'脚本',denied:'SCRIPT_REJECTED',discarded:'SCRIPT_DISCARDED',owns:p=>p?.plan?.action==='run_script',
       deny:'用户拒绝执行该脚本，脚本未运行；不要重复提交同一脚本，改用其他方法或询问用户',denyEvent:'你拒绝了脚本，未执行；助手将改用其他方法',once:'你已批准脚本，执行一次',
       task:o=>'你已允许本任务在 '+o+' 自动执行脚本（同一标签页与网站；可随时撤销）；执行这段脚本',auto:'本任务已允许脚本自动执行：执行一次，完整代码见对话记录',wait:'等待你在侧栏批准脚本：批准后执行，拒绝则改用其他方法',revoked:'已撤销本任务的脚本自动批准；之后的脚本需逐次批准'},
+    file:{request:'fileRequest',grant:'fileApproval',reason:'file_approval',stale:'file_stale',noun:'文件上传',denied:'FILE_UPLOAD_DENIED',discarded:'FILE_UPLOAD_DISCARDED',owns:p=>p?.plan?.action==='upload_file',
+      deny:'用户拒绝此次文件上传，未向网页提供文件；不要重复请求同一上传',denyEvent:'你拒绝了文件上传，未执行',once:'你已允许一次文件上传',wait:'等待你确认文件及接收网站，批准前不向网页提供文件'},
     input:{request:'inputRequest',grant:'inputApproval',reason:'real_input_approval',stale:'input_stale',noun:'真实输入',denied:'REAL_INPUT_DENIED',discarded:'REAL_INPUT_DISCARDED',owns:p=>!!p?.inputKind,
       deny:'用户拒绝了这次截图/真实输入，未连接调试通道，未执行；不要重复请求，改用快照元素 ID、observe 或询问用户',denyEvent:'你拒绝了截图/真实输入，未执行',once:'你已允许一次截图/真实输入',
       task:o=>'你已允许本任务在 '+o+' 使用截图与真实输入（同一标签页与网站；可随时撤销）',auto:'本任务已允许截图与真实输入：直接执行',wait:'等待你在侧栏允许截图/真实输入（浏览器会显示调试提示条）',revoked:'已撤销本任务的截图与真实输入自动批准；之后每次需批准'}};
@@ -43,7 +45,7 @@
     while (JSON.stringify(next).length > size) next.shift();
     return next;
   }
-  function createRuntime({store, tools, siteMemory=null, globalMemory=null, model, summarize, review=null, skills=null, identity=async()=>null, protocol=async()=>'json', scriptAccess=async()=>({permission:false,api:false,available:false}), images=null, preferences, schedule, cancelSchedule, uuid = () => crypto.randomUUID(), now = () => Date.now(), recognitionBackoff=1000}) {
+  function createRuntime({store, tools, siteMemory=null, globalMemory=null, model, summarize, review=null, skills=null, identity=async()=>null, protocol=async()=>'json', scriptAccess=async()=>({permission:false,api:false,available:false}), images=null, files=null, preferences, schedule, cancelSchedule, uuid = () => crypto.randomUUID(), now = () => Date.now(), recognitionBackoff=1000}) {
     let globalEpoch=0,globalEditing=false,globalEditQueue=Promise.resolve();
     const PLAN_RETRIES=2; // consecutive INVALID_PLAN results returned to the model before pausing
     const SITE_NOTES_INLINE_CHARS=2000;
@@ -293,7 +295,7 @@
       const k=APPROVALS[kind];
       const saved=await serial(tabId,async()=>{
         const t=await store.get(tabId),request=t?.[k.request];
-        if(!['once','task'].includes(scope)||scope==='task'&&allow!==true)throw new Error(k.noun+'确认无效');
+        if(!['once','task'].includes(scope)||scope==='task'&&(allow!==true||kind==='file'))throw new Error(k.noun+'确认无效');
         if(!t||t.taskId!==taskId||t.status!=='paused'||t.reason!==k.reason||!request?.pending||request.id!==requestId||typeof allow!=='boolean')throw new Error(k.noun+'确认已过期');
         controllerForTab(tabId)?.abort();await cancelSchedule(tabId);
         t.token=uuid();t[k.request]=null;t.status='running';t.reason=null;t.phase='observe';t.pending=null;t.check=null;t.waitDeadline=null;t.nextObservation=null;t.retries=0;
@@ -306,7 +308,7 @@
             t.results=t.results.concat(notRun(t,request.pending,'STALE','页面已变化，已批准的'+k.noun+'未执行；重新观察后再决定','observe',now()));
             event(t,'页面已变化，已批准的'+k.noun+'未执行；重新观察');
           }else{
-            t.phase='approved';t.pending=request.pending;
+            t.phase='approved';t.pending={...request.pending,...(kind==='file'?{fileApproved:true}:{})};
             if(scope==='task'){t[k.grant]={scope:'task',origin:t.origin,tabId,grantedAt:now()};event(t,k.task(t.origin));}
             else event(t,k.once);
           }
@@ -325,7 +327,19 @@
         t[k.grant]=null;event(t,k.revoked);t.updatedAt=now();await store.set(tabId,t);return t;
       });
     }
-    const scriptApproval=(tabId,m)=>decide('script',tabId,m),inputApproval=(tabId,m)=>decide('input',tabId,m);
+    const scriptApproval=(tabId,m)=>decide('script',tabId,m),inputApproval=(tabId,m)=>decide('input',tabId,m),fileApproval=(tabId,m)=>decide('file',tabId,m);
+    async function removeFile(tabId,{taskId,id}){
+      controllerForTab(tabId)?.abort();
+      return serial(tabId,async()=>{
+        const task=await store.get(tabId);
+        if(!files||task?.taskId!==taskId||task.status==='ended'||!(task.files||[]).some(f=>f.id===id))throw new Error('文件授权已过期');
+        discardApprovals(task,'文件已移除，待批准的脚本已作废，未执行',now());
+        task.token=uuid();task.files=task.files.filter(f=>f.id!==id);task.status='paused';task.reason='files_changed';task.nextObservation=null;
+        // Preserve an executing checkpoint for read-only recovery; never replay an uncertain upload.
+        if(task.phase!=='executing'&&!task.check){task.phase='observe';task.pending=null;}
+        await store.set(tabId,task);await files.removeFile(id,taskId);return task;
+      });
+    }
     const revokeScriptApproval=(tabId,m)=>revoke('script',tabId,m),revokeInputApproval=(tabId,m)=>revoke('input',tabId,m);
     // The userScripts permission was removed or the real input switch turned off: no task keeps that automatic approval.
     async function reviewApprovals(){
@@ -444,6 +458,13 @@
       return ids.length;
     }
     const withImages=(text,count)=>count?text+'（附图 '+count+' 张）':text;
+    async function attachFiles(task,ids){
+      if(ids===undefined)return;
+      if(!files||!Array.isArray(ids)||ids.length>4||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!/^file_[a-zA-Z0-9_-]{1,64}$/.test(id)))throw new Error('文件参数无效');
+      if((task.files||[]).length+ids.length>4)throw new Error('每个任务最多 4 个文件');
+      if(ids.some(id=>(task.files||[]).some(f=>f.id===id)))throw new Error('文件已属于本任务，无需重复添加');
+      task.files=(task.files||[]).concat(await files.claim(ids,task.taskId));
+    }
     async function submit(tabId,text,options={}){
       const limit=inputLimit(await preferences());
       if(typeof text!=='string'||!text.trim()||text.length>limit)throw new Error(`请输入不超过 ${limit} 字的指令`);
@@ -471,6 +492,7 @@
           const instructions=(task.instructions||[]).concat({text:text.trim(),time:now()});
           if(JSON.stringify(instructions).length>instructionLimit(prefs))throw new Error('补充指令已达上下文上限，请结束当前任务后开始新任务；已有指令未删除');
           const attached=await attach(task,options.attachments);
+          await attachFiles(task,options.files);
           controllerForTab(tabId)?.abort();discardApprovals(task,'收到补充指令，待批准的脚本已作废，未执行',now());
           task.token=uuid();task.nextObservation=null;task.check=null;task.waitDeadline=null;task.recoveryCount=0;task.completionChecks=null;task.completionEvidence=null;task.instructions=instructions;task.memoryReview={pending:true,instructionCount:instructions.length};task.reviewState=null;
           task.question=null;task.helpAttempts=0;task.tabHops=0;task.readsFrom=Date.now();task.verificationRecoveries=0;task.status='running';task.phase='observe';task.pending=null;task.reason=null;task.retries=0;task.prefs=prefs;
@@ -480,11 +502,21 @@
         }else{
           const fresh={version:2,taskId:uuid(),token:uuid(),tabId,origin:originOf(page),allowedOrigins:originOf(page)==='browser'?[]:[originOf(page)],goal:text.trim(),instructions:[],goalMode:options.goalMode===true,status:'running',phase:'observe',steps:0,prefs,results:[],events:[],pending:null,retries:0};
           const attached=await attach(fresh,options.attachments);
+          await attachFiles(fresh,options.files);
           controllerForTab(tabId)?.abort();
           task=fresh;
           event(task,withImages('你：'+text.trim(),attached));event(task,task.goalMode?'任务已开始（目标模式）':'任务已开始');
         }
-        task.updatedAt=Date.now();await store.set(tabId,task);return task;
+        task.updatedAt=Date.now();
+        try{await store.set(tabId,task);}catch(error){
+          // If publication failed before commit, return newly claimed files to picker drafts for retry.
+          // An inconsistent journal must be reconciled first; never revoke files from a possibly published task.
+          let current;try{current=await store.get(tabId);}catch{throw error;}
+          const unreferenced=(options.files||[]).filter(id=>current?.taskId!==task.taskId||!(current.files||[]).some(f=>f.id===id));
+          if(unreferenced.length)await files?.release?.(unreferenced,task.taskId);
+          throw error;
+        }
+        return task;
       });
       schedule(tabId);
       if(!saved.instructions?.length)void pruneImages();
@@ -511,6 +543,7 @@
       });
       // Ended tasks keep only image metadata and recognition text; the images themselves are deleted.
       if(saved?.attachments?.length||saved?.shots?.length)await images?.remove(saved.taskId)?.catch?.(()=>{});
+      if(saved?.files?.length)await files?.remove(saved.taskId);
       await cancelSchedule(tabId);return saved;
     }
     async function stop(tabId) {
@@ -538,6 +571,7 @@
       if(task.sensitiveRequest&&task.reason==='sensitive_access')throw new Error('请先选择是否授权本次对话操作敏感字段');
       if(task.scriptRequest&&task.reason==='script_approval')throw new Error('请先在侧栏批准或拒绝待执行的脚本');
       if(task.inputRequest&&task.reason==='real_input_approval')throw new Error('请先在侧栏允许或拒绝截图/真实输入');
+      if(task.fileRequest&&task.reason==='file_approval')throw new Error('请先在侧栏允许或拒绝文件上传');
       if(task.tabRequest&&task.reason==='tab_access')throw new Error('请先选择是否允许读取该标签页');
       if(task.status==='ended')throw new Error('任务已手动结束，请输入新目标开始新任务');
       const page=await tools.tab(tabId,true);
@@ -662,10 +696,10 @@
         if(task.check){await verifyCheck(task,live);return;}
         if (task.phase === 'approved') {
           const pending = task.pending;
-          if(pending?.plan?.action==='run_script'||pending?.inputKind){
+          if(pending?.plan?.action==='run_script'||pending?.inputKind||pending?.plan?.action==='upload_file'){
             // Exactly the approved action, once, only on the tab and URL it was approved for (document checked before dispatch).
             call={request:pending.plan,time:pending.time||now()};
-            if(pending.tabId!==tabId||pending.url!==tab.url)throw Object.assign(new Error('页面已变化，已批准的'+(pending.inputKind?'真实输入':'脚本')+'未执行；重新观察后再决定'),{code:'STALE'});
+            if(pending.tabId!==tabId||pending.url!==tab.url)throw Object.assign(new Error('页面已变化，已批准的'+(pending.plan.action==='upload_file'?'文件上传':pending.inputKind?'真实输入':'脚本')+'未执行；重新观察后再决定'),{code:'STALE'});
             if(pending.inputKind==='shot'){await viewImage(task,pending.plan,call,null,live,controller.signal,await realInputOn(),pending);return;}
             await execute(task,pending,live);return;
           }
@@ -968,6 +1002,11 @@
           }
         }
         const pending={frameRoute:snap.frameRoutes?.[plan.id],tabId,origin:task.origin,scopeRevision:task.scopeRevision,targetKey:target?.key,targetDescriptor:target?G.descriptor(target,snap.page):null,plan,snapshotId:snap.snapshotId,documentId:snap.documentId,url:snap.url,label:target?.label||plan.action,sensitive:target?.sensitive===true?true:undefined,operationId:uuid(),expected,time:call.time};
+        if(plan.action==='upload_file'){
+          if(!files||pending.frameRoute||!Array.isArray(plan.value)||plan.value.some(id=>!(task.files||[]).some(f=>f.id===id)))throw Object.assign(new Error('只可上传本任务中已选择的文件；跨源框架上传暂不支持'),{code:'FILE_UNAVAILABLE',beforeDispatch:true});
+          if(!await live())return;
+          await gate('file',task,snap,{label:pending.label,files:plan.value.map(id=>task.files.find(f=>f.id===id))},{pending,prepare:t=>event(t,plan.reply)});return;
+        }
         if(plan.action==='run_script'){
           // Nothing runs until the user approves this exact code in the side panel, or the user
           // allowed scripts for this task on this same tab and origin.
@@ -1365,7 +1404,7 @@
       const k=APPROVALS[kind];let granted=false;
       const decided=await update(task.tabId,task.token,t=>{
         prepare(t);
-        const grant=t[k.grant],held=pending||t.pending;
+        const grant=kind==='file'?null:t[k.grant],held=pending||t.pending;
         if(grant?.scope==='task'&&grant.tabId===task.tabId&&t.tabId===task.tabId&&grant.origin===t.origin&&originOf(snap)===grant.origin){granted=true;onGrant(t);event(t,k.auto);return;}
         if(grant)t[k.grant]=null;
         t.status='paused';t.reason=k.reason;t.phase='observe';t.pending=null;t.check=null;t.waitDeadline=null;t.nextObservation=null;
@@ -1384,7 +1423,17 @@
         t.check=pending.expected?.length?{tabId:task.tabId,origin:task.origin,scopeRevision:task.scopeRevision,operationId:pending.operationId,expected:pending.expected,deadline:now()+(pending.plan.timeoutMs||10000),kind:'action',dispatch:'unknown',action:pending.plan.action,request:pending.plan,time:pending.time,url:pending.url,documentId:pending.documentId,key:pending.targetKey,target:pending.targetDescriptor}:null;
       });
       if (!await live()) return;
-      const result = T.normalize(await measured(task,'tool',()=>tools.execute(task.tabId,pending,{...policyFor(task),taskId:task.taskId,inputApproval:inputApprovalOf(task,pending)},live),live),{operationId:pending.operationId,documentId:pending.documentId});
+      let uploadFiles;
+      if(pending.plan.action==='upload_file'){
+        if(!files||pending.fileApproved!==true||pending.tabId!==task.tabId||pending.origin!==task.origin)throw Object.assign(new Error('文件上传未获批准'),{code:'FILE_UPLOAD_DENIED',beforeDispatch:true});
+        uploadFiles=[];
+        for(const id of pending.plan.value){
+          if(!(task.files||[]).some(f=>f.id===id))throw Object.assign(new Error('文件授权已撤销'),{code:'FILE_UNAVAILABLE',beforeDispatch:true});
+          const file=await files.read(id,task.taskId);if(!file)throw Object.assign(new Error('文件已过期'),{code:'FILE_UNAVAILABLE',beforeDispatch:true});uploadFiles.push(file);
+        }
+        if(!await live())return;
+      }
+      const result = T.normalize(await measured(task,'tool',()=>tools.execute(task.tabId,pending,{...policyFor(task),taskId:task.taskId,inputApproval:inputApprovalOf(task,pending),...(uploadFiles?{uploadFiles}:{})},live),live),{operationId:pending.operationId,documentId:pending.documentId});
       if (!await live()) return;
       await update(task.tabId,task.token,t=>{
         t.pending=null;t.phase='observe';t.status=result.navigation?'waiting_page':'running';t.lastOutcome=result;t.tabHops=0;
@@ -1477,7 +1526,7 @@
       }
       const terminal=['completed','stopped','failed'].includes(t.status);
       const events=recent((t.events||[]).concat({time:now(),text:'执行标签页 '+refOf(t)+' 已关闭；任务暂停在 '+next.tabRef+'，点击继续将重新观察'}),40,16000);
-      return {results,uncertainClicks:uncertainClicks.slice(-2),events,scriptRequest:null,inputRequest:null,pending:null,check:null,waitDeadline:null,phase:'observe',nextObservation:null,contextUsage:null,status:terminal?t.status:'paused',reason:terminal?t.reason:'active_tab_closed'};
+      return {results,uncertainClicks:uncertainClicks.slice(-2),events,scriptRequest:null,inputRequest:null,fileRequest:null,pending:null,check:null,waitDeadline:null,phase:'observe',nextObservation:null,contextUsage:null,status:terminal?t.status:'paused',reason:terminal?t.reason:'active_tab_closed'};
     }
     async function memberClosed(tabId){
       // Abort synchronously before waiting for storage or a running update.
@@ -1498,7 +1547,9 @@
           try{return await store.switchTab(tabId,{taskId:task.taskId,expectedRevision:task.scopeRevision,toTabId:member.tabId,token:uuid(),updatedAt:now(),closed:true,patch:closedPatch(task,member)});}
           catch(error){if(error.code!=='TAB_NOT_MEMBER')throw error;}
         }
-        return store.closeMember(tabId,task.taskId,now());
+        const ended=await store.closeMember(tabId,task.taskId,now());
+        if(task.files?.length)await files?.remove(task.taskId);
+        return ended;
       });
     }
     async function remove(tabId) {
@@ -1514,6 +1565,7 @@
       }
       await serial(tabId,()=>store.remove(tabId));
       if(current?.attachments?.length||current?.shots?.length)await images?.remove(current.taskId)?.catch?.(()=>{});
+      if(current?.files?.length)await files?.remove(current.taskId);
       if(snapshot)reviewTask(tabId,{...snapshot,status:current.status,reason:current.reason??null},true).catch(()=>{});
     }
     async function recover() {
@@ -1526,13 +1578,14 @@
         if(ACTIVE.has(task.status))schedule(task.tabId);else await releaseInput(task.tabId);
       }
       await pruneImages();
+      if(files?.prune)await files.prune((await store.list()).filter(t=>t.status!=='ended').map(t=>t.taskId));
     }
     // Images of tasks that ended without finish/clear (closed tab, replaced, browser restart) and stale drafts.
     async function pruneImages(){
       if(!images)return;
       try{await images.prune((await store.list()).filter(t=>t.status!=='ended').map(t=>t.taskId));}catch{ /* retried on the next start */ }
     }
-    return {start,submit,setGoalMode,resolve,choose,finish,stop,takeover,resume,approve,tick,recover,remove,memberClosed,sensitiveAccess,tabAccess,scriptApproval,revokeScriptApproval,inputApproval,revokeInputApproval,reviewApprovals,reviewScriptApprovals:reviewApprovals,changeOrigins,members,changeMembers,reviewPermissions,navigationChanged,diagnostics,getSkills,editSkills,getSiteMemory,editSiteMemory,getGlobalMemory,editGlobalMemory,get:async tabId=>{const task=await store.get(tabId);return task&&tools.frameOrigins?{...task,rememberedFrameOrigins:await tools.frameOrigins(task.origin)}:task;}};
+    return {start,submit,setGoalMode,resolve,choose,finish,stop,takeover,resume,approve,tick,recover,remove,memberClosed,sensitiveAccess,tabAccess,scriptApproval,revokeScriptApproval,inputApproval,revokeInputApproval,fileApproval,removeFile,reviewApprovals,reviewScriptApprovals:reviewApprovals,changeOrigins,members,changeMembers,reviewPermissions,navigationChanged,diagnostics,getSkills,editSkills,getSiteMemory,editSiteMemory,getGlobalMemory,editGlobalMemory,get:async tabId=>{const task=await store.get(tabId);return task&&tools.frameOrigins?{...task,rememberedFrameOrigins:await tools.frameOrigins(task.origin)}:task;}};
   }
   const api={createRuntime,recent};root.PageAgentRuntime=api;if(typeof module!=='undefined')module.exports=api;
 })(globalThis);

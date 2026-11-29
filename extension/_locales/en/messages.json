@@ -1033,5 +1033,32 @@
   },
   "spInputGrant": {
     "message": "Screenshots and real input allowed for this task ({1})"
+  },
+  "spUploadFiles": {
+    "message": "Upload files"
+  },
+  "spUploadFilesHint": {
+    "message": "Up to 4 files, 2 MiB each; 3 MiB total per session."
+  },
+  "spFileApprovalTitle": {
+    "message": "Allow these file uploads?"
+  },
+  "spFileApprovalText": {
+    "message": "Selecting a file only authorizes its use. Allowing this request sends its contents to the web page below."
+  },
+  "spFileRemove": {
+    "message": "Remove"
+  },
+  "spFileUnknownType": {
+    "message": "Unknown type"
+  },
+  "spFileBusy": {
+    "message": "Please wait for files to finish loading."
+  },
+  "spFileLimit": {
+    "message": "Up to 4 files per task, 2 MiB each, 3 MiB total."
+  },
+  "spFileFailed": {
+    "message": "Could not save or remove the file. Check its name and the 3 MiB session limit."
   }
 }

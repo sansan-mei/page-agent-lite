@@ -20,6 +20,7 @@
 | read_references | value=2–8 个 `{action:site_memory/global_memory/skill_read, id}`（也接受 *_read），不重复，无 id/expected | runtime | 只读批量参考资料；沿用单条读取与来源分区，逐项返回错误，停止或代次变化不再读后续项 |
 | click_point | value=`{x,y}`（最新视口截图像素），可选 expected；只对能看图的模型提供 | browser | 按截图坐标真实点击一次，见 [坐标点击](#坐标点击) |
 | click | id，可选 `trusted` | content | 滚入视野、命中检查、pointer/mouse/focus 序列后一次 click；到不了或 `trusted:true` 时用[真实输入](#真实输入) |
+| upload_file | 当前快照文件输入框 id、value=[本任务文件 ID] | content | 逐次侧栏批准，见 [受控文件上传](#受控文件上传) |
 | fill | id、字符串 value | content | input / textarea / 简单 contenteditable |
 | check | id、布尔 value | content | 原生 radio / checkbox |
 | select | id、字符串 value | content | 存在且未禁用的 option |
@@ -55,7 +56,7 @@
 - 识别的交互元素：原生控件、role=link/menuitem/switch/combobox/option/tab、onclick、非负 tabindex、pointer 样式边界。可点击行内的子元素若自带交互线索（a、label、summary、aria-haspopup/expanded/pressed、data-testid）单独列出，如悬浮才显形的「添加/更多」。onclick 只用于识别，不读取执行。标签来自 label、aria-labelledby、title。
 - 元素可带 `scroll {x,y,maxX,maxY}`、expanded/selected/haspopup、`controlledLabels`、`editable`（plain_text / unsupported_structure）、`context {path, description}`。
 - `coverage` 分别标注元素、区域、正文、框架是否完整；`page.viewport` 给出窗口尺寸与滚动范围。没读到不等于不存在。
-- 默认排除：密码/文件/隐藏字段、`autocomplete` 含 current-password/new-password/one-time-code/cc-number/cc-csc 的元素及子树（不区分大小写，支持 section-/billing 前缀）、hidden/aria-hidden、自身或祖先 display:none、自身计算样式 visibility:hidden/collapse（子元素可用 visible 覆盖祖先）、扩展自身 UI。opacity:0 不排除。存在敏感排除时 `coverage.sensitiveExcluded=true`。这不是全面脱敏。可信后台传入本对话的敏感字段授权时，允许密码及上述 autocomplete 字段；文件、隐藏字段始终排除。授权绑定快照，执行消息的授权不一致则拒绝旧快照。模型只能用 `request_sensitive_access` 请求侧栏确认，不能自行授权；交互见 [使用指南](usage.md#敏感字段授权)。
+- 默认排除：密码/隐藏字段、`autocomplete` 含 current-password/new-password/one-time-code/cc-number/cc-csc 的元素及子树（不区分大小写，支持 section-/billing 前缀）、hidden/aria-hidden、自身或祖先 display:none、自身计算样式 visibility:hidden/collapse（子元素可用 visible 覆盖祖先）、扩展自身 UI。opacity:0 不排除。存在敏感排除时 `coverage.sensitiveExcluded=true`。这不是全面脱敏。可信后台传入本对话的敏感字段授权时，允许密码及上述 autocomplete 字段；隐藏字段始终排除；文件输入框只按下节的受控上传规则暴露。授权绑定快照，执行消息的授权不一致则拒绝旧快照。模型只能用 `request_sensitive_access` 请求侧栏确认，不能自行授权；交互见 [使用指南](usage.md#敏感字段授权)。
 
 ### iframe
 
@@ -67,7 +68,7 @@
 - 同源且已加载的 iframe（最多 10 个）节点紧跟在其 iframe 元素之后参与排序，与顶层共用控件、区域、正文和上下文上限；正文段以 `[f0 标题]` 前缀接在顶层正文后。
 - `page.frames`（≤ 20 项，无 iframe 时省略）：`{id, key, label, url, read, reason, origin?}`，label 取 title/aria-label/name；未读 reason 为 `cross_origin`、`permission_required`、`blocked`、`unavailable`、`nested`、`loading`（含 src 未加载完的初始 about:blank）、`limit`。隐藏 iframe 跳过；不可读且面积 < 4px² 的 iframe 忽略。存在未读框架时 `coverage.framesComplete=false`；element_absent 的完整性不覆盖未读框架。
 - 框架内元素、区域带 `frame`（`page.frames` 的 id）；节点 key 全局唯一。可见性、inViewport 按 iframe 内容框偏移并受 iframe 可见框裁剪。敏感字段与隐藏规则在框架内同样生效，iframe 本身处于敏感/隐藏子树时整框不读。
-- 执行：所有 content 动作都可用于框架内目标，在框架自身文档内完成——视口、`elementFromPoint`、事件构造器和原生 value setter 都取自该框架窗口；命中探测点还要求顶层在对应坐标命中该 iframe，否则以顶层遮挡层回报 `TARGET_BLOCKED`。iframe 被移除、隐藏或换了文档 → `STALE`。同源框架的虚拟指针画在顶层；跨源框架画在自身文档中。
+- 执行：除 `upload_file` 不支持跨源框架外，content 动作都可用于框架内目标，在框架自身文档内完成——视口、`elementFromPoint`、事件构造器和原生 value setter 都取自该框架窗口；命中探测点还要求顶层在对应坐标命中该 iframe，否则以顶层遮挡层回报 `TARGET_BLOCKED`。iframe 被移除、隐藏或换了文档 → `STALE`。同源框架的虚拟指针画在顶层；跨源框架画在自身文档中。
 - 条件：语义目标的 `frame` 为 iframe key（顶层为空串），绑定后与 group 一样始终比较，顶层与框架内同名控件不会互相匹配。
 
 ### 分段读取
@@ -97,6 +98,16 @@ observe 的 value：
 - **contenteditable**：仅 `contenteditable` 为 true/空/plaintext-only，且只含文本节点和无属性 `<br>`。写入 textContent（≤ 4000 字符），不解析 HTML、不用 execCommand。其他结构 → `UNSUPPORTED_EDITABLE`、not_sent，不改节点。
 - **ARIA 选择控件**：先 click 打开，再按新快照选项点击。选项按 listbox 分组，名称取自身标签或唯一可见 combobox（aria-controls/aria-owns）；多个 owner 不任选。
 - **press_key / double_click / right_click**：先做命中检查并聚焦，派发前或事件之间目标、焦点或遮挡变化即中断（`TARGET_CHANGED`）；双击中断时第一次点击可能已生效。press_key 的 keydown 发出后，值、文字或焦点的变化算按键效果（如 Enter 添加待办并清空输入框），不再中断；目标仍有焦点才补发 keyup，否则回执带 `keyup:false`。
+
+## 受控文件上传
+
+`upload_file` 只接受当前快照的 `input[type=file]` ID 与本任务已选择文件的 ID 数组，不接受本机路径、选择器或任意字节。文件目标只允许该动作；不通过 fill/click 打开系统文件选择器。
+
+- 快照提供 `accept`、`multiple` 和已选文件的名称、类型、大小，不暴露本机路径或内容。执行前核对文件 ID、载荷顺序、大小、编码、目标 `accept` 和 `multiple`。
+- 隐藏文件框须有同文档唯一可见关联 label，或紧邻包装区域中唯一文件框与唯一可见上传按钮；关联歧义、无可见关联、目录选择均不支持。单层同源 iframe 使用框架自身窗口执行；跨源 iframe 即使已授权读取也不支持上传。
+- 后台仅在[逐次批准](agent-runtime.md#文件上传批准)后读取文件字节并交给内容脚本。用目标窗口的 `File` / `DataTransfer` 构造 FileList，经 `HTMLInputElement.files` 原生 setter 赋值，依次派发合成 `input` / `change`；每步检查目标仍有效，变化即停止后续事件。
+- 赋值可能触发网站立即传输文件；工具回执不代表表单提交或网站接收成功。提交仍用普通 click，须另核对网站确认。只接受真实用户事件的网站可能需手动上传。
+- 不增加浏览器权限、依赖、原生助手或 CDP 方法。实际验证范围见[测试](testing.md#尚未验证)。
 
 ## 真实输入
 

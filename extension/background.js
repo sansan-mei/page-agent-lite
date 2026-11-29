@@ -1,10 +1,10 @@
 'use strict';
 let startupFailure=null;
 try {
-  importScripts('tool-protocol.js','conditions.js','script-tools.js','core.js','prompts.js','backend.js','task-store.js','site-memory.js','history-store.js','frame-tools.js','cdp-tools.js','browser-tools.js','runtime.js');
+  importScripts('tool-protocol.js','conditions.js','script-tools.js','core.js','prompts.js','backend.js','task-store.js','site-memory.js','history-store.js','upload-files.js','frame-tools.js','cdp-tools.js','browser-tools.js','runtime.js');
 } catch(error) {
   const match=String(error?.message||'').match(/\/([a-z-]+\.js)(?:['"\s]|$)/);
-  const file=match&&['tool-protocol.js','conditions.js','script-tools.js','core.js','prompts.js','backend.js','task-store.js','site-memory.js','history-store.js','frame-tools.js','cdp-tools.js','browser-tools.js','runtime.js'].includes(match[1])?match[1]:'后台依赖文件';
+  const file=match&&['tool-protocol.js','conditions.js','script-tools.js','core.js','prompts.js','backend.js','task-store.js','site-memory.js','history-store.js','upload-files.js','frame-tools.js','cdp-tools.js','browser-tools.js','runtime.js'].includes(match[1])?match[1]:'后台依赖文件';
   startupFailure=`扩展无法加载 ${file}。请在扩展管理页重新加载，并刷新网页、重新打开侧边栏；仍失败时检查扩展目录文件是否齐全。`;
 }
 if(startupFailure){
@@ -25,6 +25,7 @@ if(startupFailure){
 const service=PageAgentBackend.createService(chrome);
 const store=PageAgentTaskStore.createTaskStore(chrome);
 const tools=PageAgentBrowserTools.createBrowserTools(chrome);
+const files=PageAgentUploadFiles.createStore(chrome);
 const siteMemory=PageAgentSiteMemory.createSiteMemory();
 const globalMemory=PageAgentSiteMemory.createSiteMemory({scope:'global'});
 const skills=PageAgentSiteMemory.createSiteMemory({scope:'skill'});
@@ -59,7 +60,7 @@ async function cancelSchedule(tabId){
     await chrome.alarms.clear('task:'+tabId);
   });
 }
-const runtime=PageAgentRuntime.createRuntime({store,tools,siteMemory,globalMemory,skills,schedule,cancelSchedule,
+const runtime=PageAgentRuntime.createRuntime({store,tools,files,siteMemory,globalMemory,skills,schedule,cancelSchedule,
   preferences:()=>service.preferences(),
   model:(text,signal,capabilities)=>service.generateAgent(text,signal,capabilities),
   summarize:(text,signal)=>service.summarizeAgent(text,signal),
@@ -119,7 +120,7 @@ chrome.runtime.onMessage.addListener((m,s,respond)=>{
       const managementSender=s.id===chrome.runtime.id&&s.url===chrome.runtime.getURL('options.html')&&(s.frameId===undefined||s.frameId===0)&&['task:site-memory','task:site-memory-change'].includes(m.type);
       if((!panelSender(s)&&!managementSender)||!Number.isInteger(m.tabId)||m.tabId<0)throw new Error('拒绝访问任务');
       // Commands on a non-executing member tab act on its task's executing tab; notes stay per tab.
-      const taskTab=['task:get','task:sensitive-access','task:tab-access','task:script-approval','task:script-revoke','task:input-approval','task:input-revoke','task:members','task:member-change','task:scope-change','task:diagnostics','task:finish','task:resume','task:stop','task:takeover','task:choose','task:approve','task:clear','task:goal-mode'].includes(m.type)&&runtime.resolve?await runtime.resolve(m.tabId):m.tabId;
+      const taskTab=['task:get','task:sensitive-access','task:tab-access','task:script-approval','task:script-revoke','task:input-approval','task:input-revoke','task:file-approval','task:file-remove','task:members','task:member-change','task:scope-change','task:diagnostics','task:finish','task:resume','task:stop','task:takeover','task:choose','task:approve','task:clear','task:goal-mode'].includes(m.type)&&runtime.resolve?await runtime.resolve(m.tabId):m.tabId;
       if(m.type==='task:get'){
         const task=await runtime.get(taskTab);
         if(!task)return task;
@@ -128,6 +129,14 @@ chrome.runtime.onMessage.addListener((m,s,respond)=>{
         return {...task,displayLog:{results:conversation?.results||task.results||[],events:conversation?.events||task.events||[]}};
       }
       if(m.type==='task:sensitive-access')return runtime.sensitiveAccess(taskTab,{taskId:m.taskId,requestId:m.requestId,allow:m.allow});
+      if(m.type==='task:file-approval'){
+        if(typeof m.taskId!=='string'||typeof m.requestId!=='string'||typeof m.allow!=='boolean'||m.scope!==undefined&&m.scope!=='once')throw new Error('文件上传确认无效');
+        return runtime.fileApproval(taskTab,{taskId:m.taskId,requestId:m.requestId,allow:m.allow,scope:'once'});
+      }
+      if(m.type==='task:file-remove'){
+        if(typeof m.taskId!=='string'||typeof m.id!=='string')throw new Error('文件参数无效');
+        return runtime.removeFile(taskTab,{taskId:m.taskId,id:m.id});
+      }
       if(m.type==='task:tab-access'){
         if(typeof m.taskId!=='string'||typeof m.requestId!=='string'||typeof m.allow!=='boolean')throw new Error('标签页授权无效');
         return runtime.tabAccess(taskTab,{taskId:m.taskId,requestId:m.requestId,allow:m.allow});
@@ -161,7 +170,7 @@ chrome.runtime.onMessage.addListener((m,s,respond)=>{
       if(m.type==='task:site-memory-change')return runtime.editSiteMemory(m.tabId,{origin:m.origin,action:m.action,id:m.id,text:m.text,expectedVersion:m.expectedVersion});
       if(m.type==='task:connect'){await tools.inject(m.tabId);return {connected:true};}
       if(m.type==='task:start'||m.type==='task:submit'){
-        const submitOptions={...(typeof m.goalMode==='boolean'?{goalMode:m.goalMode}:{}),...(m.attachments!==undefined?{attachments:m.attachments}:{})};
+        const submitOptions={...(typeof m.goalMode==='boolean'?{goalMode:m.goalMode}:{}),...(m.attachments!==undefined?{attachments:m.attachments}:{}),...(m.files!==undefined?{files:m.files}:{})};
         return Object.keys(submitOptions).length?runtime.submit(m.tabId,m.goal,submitOptions):runtime.submit(m.tabId,m.goal);
       }
       if(m.type==='task:goal-mode'){

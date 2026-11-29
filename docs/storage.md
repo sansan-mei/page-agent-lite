@@ -14,6 +14,7 @@
 | local `welcomeImage` | 侧栏主图 PNG data URL；null 或缺省为内置图 | 本机保留 |
 | local `sites`、`savedPages` | 已删除的文章工具遗留数据 | 代码不再读写，未主动清理 |
 | session `taskRoot:<taskId>` | 任务主记录（version 3） | 浏览器会话 |
+| session `taskFiles:<id>` | `upload-files.js` 保存原文件 base64、元数据、taskId（草稿为 null）及 createdAt；不写入 IndexedDB | 结束/清空任务、撤销该文件或浏览器重启删除；启动清理孤立任务文件和超过一天的草稿 |
 | session `taskRegistry` | 标签 → 任务归属索引：`bindings`（执行标签页）与 `tabOwners`（其余成员标签页） | 浏览器会话 |
 | session `conversation:<tabId>:<taskId>` | 被替换或关闭的对话只读归档 | 浏览器会话 |
 | session `conversation-origin:<tabId>:<taskId>:<encodedOrigin>` | 离开某来源前的只读分段（tabId 为当时的执行标签页） | 清空当前任务时删除；替换/关闭后保留只读 |
@@ -26,6 +27,8 @@
 
 - local 初始化时设为 `TRUSTED_CONTEXTS`，API 不可用则拒绝初始化；session 默认只对可信扩展上下文开放。都不是加密存储。
 - session 可能在浏览器重启、扩展更新/重载/禁用时清空；任务不跨重启恢复，只有对话历史另存 IndexedDB。
+
+上传文件限额由 `upload-files.js` 校验：每任务最多 4 个、单文件 ≤ 2 MiB、整个 session 原始文件暂存（含草稿）共用 3 MiB 总量上限，为 base64 与 UTF-16 在 10 MiB storage.session 配额中留出余量。
 
 ## 任务记录
 
@@ -45,6 +48,8 @@
 | allowedOrigins、scopeRevision | 已记录的任务来源及版本；切换来源自动加入，不作为导航白名单。旧侧栏范围修改接口保留兼容 |
 | members、memberSeq、membersRevision | 成员目录（≤ 8）：tab0 为 kind=initial 的初始标签页，其余为 kind=user_joined 或 task_created；tabRef 按 memberSeq 递增、不复用；membersRevision 是目录版本，与 scopeRevision 独立 |
 | goal、instructions | 原目标与每条补充指令 ≤ inputChars；带时间的补充指令总长 ≤ max(12000, inputChars × 6) |
+| files | 上传文件元数据 `[{id,name,type,size,lastModified}]`，不含字节或本机路径；作为用户数据跨来源保留 |
+| fileRequest | 待批准的单次上传请求，含文件元数据与目标身份；无任务级自动批准，见 [运行器](agent-runtime.md#文件上传批准) |
 | attachments | 附图元数据 `[{id, type, width, height, size, time, text?, failed?, error?}]`（≤ 4），text 为识别文字（≤ 2000 字符）；不含图片数据；来源切换保留 |
 | lastView | 最新一次 `view_image` 视口截图的坐标空间（无图片数据），供 `click_point` 换算，点击一次后清空；见 [坐标点击](browser-tools.md#坐标点击) |
 | shots | 待发的 `view_image` 截图 `[{id, source, question?, url, origin, time}]`（最新 3 张）；不含图片数据；来源切换时丢弃，见 [附图](context-and-skills.md#附图) |

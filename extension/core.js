@@ -17,7 +17,7 @@ const agentToolRegistry=(()=>{
  // click_point: one real click at {x,y} of the latest viewport screenshot; the runtime checks and converts the point,
  // and only offers the tool to models that see screenshots. The page executor refuses it (browser route).
  add(['click_point'],{route:'browser',effect:'page',timeout:true});
- add(['click','fill','check','select','wheel','press_key','double_click','right_click'],{route:'content',effect:'page',target:'required',timeout:true,guard:true});
+ add(['click','fill','check','select','wheel','press_key','double_click','right_click','upload_file'],{route:'content',effect:'page',target:'required',timeout:true,guard:true});
  add(['hover'],{route:'content',effect:'page',target:'required',timeout:true});
  add(['scroll'],{route:'content',effect:'page',target:'optional',timeout:true});
  add(['navigate'],{route:'browser',effect:'page',timeout:true});
@@ -158,6 +158,24 @@ function agentReadOptions(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||!Object.keys(value).length||Object.keys(value).some(k=>!['elementOffset','query','regionOffset','regionQuery','regionTextOffset','includeText'].includes(k))||value.regionTextOffset!==undefined&&(!Number.isSafeInteger(value.regionTextOffset)||value.regionTextOffset<0||typeof value.regionQuery!=='string'||!value.regionQuery.trim())||value.includeText!==undefined&&typeof value.includeText!=='boolean'||value.elementOffset!==undefined&&(!Number.isSafeInteger(value.elementOffset)||value.elementOffset<0)||value.regionOffset!==undefined&&(!Number.isSafeInteger(value.regionOffset)||value.regionOffset<0)||value.regionQuery!==undefined&&(typeof value.regionQuery!=='string'||!value.regionQuery.trim()||value.regionQuery.length>180)||value.query!==undefined&&(typeof value.query!=='string'||!value.query.trim()||value.query.length>180))throw new Error('Invalid element reading scope');
  return value;
 }
+// A hidden file field needs a unique, local visible anchor in the same document.
+function agentUploadAnchor(n){
+ if(n?.localName!=='input'||n.type!=='file'||n.hasAttribute('webkitdirectory')||n.hasAttribute('directory'))return null;
+ const doc=n.ownerDocument,allowed=e=>!!e&&agentLive(e)&&!e.closest('[hidden],[aria-hidden="true"],[data-page-agent],input[type="password"],input[type="hidden"]')&&!agentHidden(e,doc.defaultView)&&(!e.getBoundingClientRect||e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0)&&!e.closest('dialog:not([open])');
+ if(n.parentElement?.closest(agentSensitiveSelector+', [data-page-agent]'))return null;
+ if(allowed(n))return n;
+ const labels=[...new Set([...(n.labels||[]),...doc.querySelectorAll('label[for]')].filter(l=>l.control===n&&allowed(l)))];
+ if(labels.length===1)return labels[0];
+ if(labels.length)return null;
+ const parent=n.parentElement;
+ if(!parent||parent===doc.body||parent===doc.documentElement||!allowed(parent)||parent.querySelectorAll('input[type="file"]').length!==1)return null;
+ const buttons=[...parent.querySelectorAll('button,[role="button"]')].filter(allowed);
+ return buttons.length===1?buttons[0]:null;
+}
+function agentUploadBinding(n){
+ const a=agentUploadAnchor(n);
+ return a?[agentNodeKey(n.ownerDocument),agentNodeKey(a),a.localName,a.getAttribute('for'),a.getAttribute('aria-label'),agentText(a),n.accept,!!n.multiple]:null;
+}
 function agentSnapshot(doc, textOffset=0, policy={}){
  const sensitiveSelector=policy.sensitiveFields===true?'input[type="file"],input[type="hidden"]':agentSensitiveSelector;
  const reading=typeof textOffset==='object'?agentReadOptions(textOffset):{};
@@ -166,7 +184,7 @@ function agentSnapshot(doc, textOffset=0, policy={}){
  if(!Number.isSafeInteger(textOffset)||textOffset<0)throw new Error("Invalid text offset");
  const nodes=new Map(), elements=[],regions=[],groups=[],groupNodes=new Map();let semanticBudget=4000;let contextBudget=5000,elementsComplete=true,regionsComplete=true,cssHiddenExcluded=false;
  const blocked=sensitiveSelector+',[data-page-agent],script,style,noscript,[hidden],[aria-hidden="true"]';
- const visible=n=>{if(n.closest(blocked)||n.closest('dialog:not([open])'))return false;return !agentHidden(n,n.ownerDocument.defaultView);};
+ const visible=n=>{if(n.localName==='input'&&n.type==='file')return !!agentUploadAnchor(n);if(n.closest(blocked)||n.closest('dialog:not([open])'))return false;return !agentHidden(n,n.ownerDocument.defaultView);};
  const dialogSelector='dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]';
  const scan=agentFrameScan(doc,visible,policy.skipFrames===true),frameOf=n=>agentFrame(n.ownerDocument),frameId=n=>scan.docs.get(frameOf(n))?.entry.id;
  const inDialog=n=>!!n.closest(dialogSelector)||!!frameOf(n)?.closest(dialogSelector);
@@ -209,7 +227,7 @@ function agentSnapshot(doc, textOffset=0, policy={}){
   const nodeId=n.getAttribute('id'),type=agentString(n.type),name=agentString(n.name);
   if(nodeId)for(const l of n.ownerDocument.querySelectorAll('label[for]'))if(l.getAttribute('for')===nodeId)associated.push(l);
   const labelled=n.getAttribute('aria-labelledby')?.split(/\s+/).map(id=>agentText(n.ownerDocument.getElementById(id))).join(' ').trim();
-  const label=(n.getAttribute('aria-label')||labelled||[...new Set(associated)].map(l=>agentText(l)).join(' ').trim()||n.getAttribute('title')||(['submit','button','reset'].includes(type)?agentString(n.value):'')||(editable?'':agentText(n))||n.getAttribute('placeholder')||name||'').trim().slice(0,180);
+  const label=(n.getAttribute('aria-label')||labelled||[...new Set(associated)].map(l=>agentText(l)).join(' ').trim()||n.getAttribute('title')||(['submit','button','reset'].includes(type)?agentString(n.value):'')||(editable?'':agentText(n))||(type==='file'?agentText(agentUploadAnchor(n)):'')||n.getAttribute('placeholder')||name||'').trim().slice(0,180);
   if(reading.query&&!label.toLocaleLowerCase().includes(reading.query.trim().toLocaleLowerCase())&&!(name||'').toLocaleLowerCase().includes(reading.query.trim().toLocaleLowerCase()))continue;
   if(matchedElements++<elementOffset)continue;
   if(elements.length>=120)continue;
@@ -243,7 +261,7 @@ function agentSnapshot(doc, textOffset=0, policy={}){
   const semantic=semanticBudget>0?agentContext(n):null;
   const context=semantic?{path:semantic.path.map(label=>{const part=label.slice(0,semanticBudget);semanticBudget-=part.length;return part;}).filter(Boolean),description:semantic.description.slice(0,semanticBudget)}:undefined;
   if(context)semanticBudget=Math.max(0,semanticBudget-context.description.length);
-  elements.push({context,inViewport:inViewport(n),expanded:['true','false'].includes(expanded)?expanded==='true':undefined,selected:['true','false'].includes(selected)?selected==='true':undefined,haspopup:n.getAttribute('aria-haspopup')||undefined,controlledLabels:controlled?.filter(visible).map(c=>{const copy=c.cloneNode(true);for(const x of copy.querySelectorAll(blocked))x.remove();return (c.getAttribute('aria-label')||copy.textContent||'').trim().slice(0,180);}),scroll:scrollables.has(n)?agentScrollInfo(n):undefined,id,key:agentNodeKey(n),frame:frameId(n),tag:n.localName,role,type:type||n.getAttribute('role'),name:name?.slice(0,100),group:group?.id,label,visible:visible(n),disabled:!!n.disabled||!!n.closest('[aria-disabled="true"],fieldset[disabled]'),editable:editable?(editable.supported?'plain_text':'unsupported_structure'):undefined,value:agentString(editable?editable.value:n.value)?.slice(0,4000),sensitive:policy.sensitiveFields===true&&n.matches(agentSensitiveSelector)?true:undefined,checked:typeof n.checked==='boolean'?n.checked:ariaChecked==='true'?true:ariaChecked==='false'?false:undefined,options});
+  elements.push({context,inViewport:inViewport(agentUploadAnchor(n)||n),accept:type==='file'?n.accept:undefined,multiple:type==='file'?!!n.multiple:undefined,files:type==='file'?[...(n.files||[])].map(f=>({name:f.name,type:f.type,size:f.size})):undefined,expanded:['true','false'].includes(expanded)?expanded==='true':undefined,selected:['true','false'].includes(selected)?selected==='true':undefined,haspopup:n.getAttribute('aria-haspopup')||undefined,controlledLabels:controlled?.filter(visible).map(c=>{const copy=c.cloneNode(true);for(const x of copy.querySelectorAll(blocked))x.remove();return (c.getAttribute('aria-label')||copy.textContent||'').trim().slice(0,180);}),scroll:scrollables.has(n)?agentScrollInfo(n):undefined,id,key:agentNodeKey(n),frame:frameId(n),tag:n.localName,role,type:type||n.getAttribute('role'),name:name?.slice(0,100),group:group?.id,label,visible:visible(n),disabled:!!n.disabled||!!n.closest('[aria-disabled="true"],fieldset[disabled]'),editable:editable?(editable.supported?'plain_text':'unsupported_structure'):undefined,value:type==='file'?undefined:agentString(editable?editable.value:n.value)?.slice(0,4000),sensitive:type!=='file'&&policy.sensitiveFields===true&&n.matches(agentSensitiveSelector)?true:undefined,checked:typeof n.checked==='boolean'?n.checked:ariaChecked==='true'?true:ariaChecked==='false'?false:undefined,options});
   nodes.set(id,{node:n,signature:agentSignature(n)});
  }
  const regionOffset=reading.regionOffset||0;let matchedRegions=0;
@@ -280,7 +298,7 @@ function agentVerify(plan,snap){
  const verified=actual===plan.value;
  return {verified,actual,message:verified?'已核对目标字段状态与本次指定值一致':'实际字段状态与指定值不一致，操作未生效；需重新读取并修正'};
 }
-function agentSignature(n){return JSON.stringify([n.localName,agentString(n.type),n.getAttribute('aria-label'),n.textContent,n.getAttribute('href'),agentString(n.name),agentString(n.value),n.checked,n.disabled,n.getAttribute('aria-expanded'),n.getAttribute('aria-selected'),n.getAttribute('aria-controls'),n.getAttribute('aria-owns'),agentPopup(n)?.signature,n.getAttribute('contenteditable'),n.getAttribute('autocomplete'),agentEditable(n)]);}
+function agentSignature(n){return JSON.stringify([n.localName,agentString(n.type),n.getAttribute('aria-label'),n.textContent,n.getAttribute('href'),agentString(n.name),n.type==='file'?undefined:agentString(n.value),n.type==='file'?agentUploadBinding(n):null,n.checked,n.disabled,n.getAttribute('aria-expanded'),n.getAttribute('aria-selected'),n.getAttribute('aria-controls'),n.getAttribute('aria-owns'),agentPopup(n)?.signature,n.getAttribute('contenteditable'),n.getAttribute('autocomplete'),agentEditable(n)]);}
 function agentPlan(raw,snap){
  let p;try{p=JSON.parse(raw);}catch{throw new Error('模型未返回有效操作 JSON，请重试');}
  if(!p||typeof p.reply!=='string'||p.reply.length>4000||!agentTool(p.action)||Object.keys(p).some(k=>!['reply','action','id','value','expected','timeoutMs','choices','pauseReason','notice','subgoals','handoff','progress','trusted'].includes(k)))throw new Error('模型操作格式无效');
@@ -321,6 +339,9 @@ function agentPlan(raw,snap){
  if(p.action==='history_read'&&(typeof p.id!=='string'||!/^h[0-9]+$/.test(p.id)||(p.value!==undefined&&(!Number.isSafeInteger(p.value)||p.value<0))))throw new Error('历史记录读取参数无效');
  if(['site_memory_write','global_memory_write'].includes(p.action)&&(typeof p.value!=='string'||!p.value.trim()||p.value.length>2000))throw new Error('记忆内容无效或超过 2000 字符');
  if(agentTool(p.action).target==='required'&&!snap.nodes.has(p.id))throw new Error('操作目标无效');
+ const fileTarget=snap.nodes.get(p.id)?.node;
+ if(fileTarget?.localName==='input'&&fileTarget.type==='file'&&p.action!=='upload_file')throw new Error('文件目标只支持 upload_file');
+ if(p.action==='upload_file'&&(!Array.isArray(p.value)||p.value.length<1||p.value.length>4||p.value.some(id=>typeof id!=='string'||!/^file_[a-zA-Z0-9_-]{1,64}$/.test(id))||new Set(p.value).size!==p.value.length||fileTarget&&(fileTarget.localName!=='input'||fileTarget.type!=='file')))throw new Error('文件上传参数无效');
  if(['fill','select'].includes(p.action)&&(typeof p.value!=='string'||p.value.length>4000))throw new Error('填写内容无效');
  if(['tab_switch','tab_close'].includes(p.action)&&(typeof p.id!=='string'||!(p.action==='tab_switch'?/^(tab[0-9]{1,3}|open[0-9]{1,2})$/:/^tab[0-9]{1,3}$/).test(p.id)||p.value!==undefined||p.expected!==undefined))throw new Error('标签页标识无效');
  if(p.action==='tab_open'&&p.expected!==undefined)throw new Error('打开标签页不支持预期条件');
@@ -342,11 +363,46 @@ function agentPlan(raw,snap){
  if(agentToolRegistry.run_script&&p.action==='run_script')(typeof module!=='undefined'?require('./script-tools.js'):root.PageAgentScriptTools).validate(p);
  return p;
 }
-function agentExecute(p,snap,doc){
+function agentUpload(p,snap,payload){
+ const ref=snap.nodes.get(p.id),n=ref?.node,win=n?.ownerDocument.defaultView;
+ let sent=false;
+ const fail=(code,message)=>{throw Object.assign(new Error(message),{code,beforeDispatch:!sent,uploadSent:sent});};
+ const guard=()=>{
+  const a=agentUploadAnchor(n),f=n&&agentFrame(n.ownerDocument);
+  if(!a||!agentLive(n)||n.disabled||n.closest('[aria-disabled="true"],fieldset[disabled]')||agentSignature(n)!==ref.signature||f&&(agentHidden(f,f.ownerDocument.defaultView)||f.closest('[hidden],[aria-hidden="true"],[data-page-agent]')))fail(sent?'TARGET_CHANGED':'STALE','文件上传目标已变化，停止后续事件');
+ };
+ try{
+  guard();
+  if(!Array.isArray(p.value)||!p.value.length||p.value.length>4||new Set(p.value).size!==p.value.length||p.value.some(id=>typeof id!=='string'||!/^file_[a-zA-Z0-9_-]{1,64}$/.test(id))||!Array.isArray(payload)||payload.length!==p.value.length||payload.some((f,i)=>!f||f.id!==p.value[i]))fail('INVALID_UPLOAD','上传文件标识与已批准载荷不匹配');
+  if(!n.multiple&&payload.length!==1)fail('INVALID_UPLOAD','目标不允许多个文件');
+  const accept=n.accept.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean),dt=new win.DataTransfer();
+  for(const f of payload){
+   if(typeof f.name!=='string'||!f.name||/[\\/\x00-\x1f]/.test(f.name)||typeof f.type!=='string'||!/^[a-zA-Z0-9!#$&^_.+*-]*\/?[a-zA-Z0-9!#$&^_.+*-]*$/.test(f.type)||!Number.isSafeInteger(f.size)||f.size<0||f.size>2*1024*1024||!Number.isSafeInteger(f.lastModified)||f.lastModified<0||typeof f.data!=='string'||f.data.length!==Math.ceil(f.size/3)*4||! /^[A-Za-z0-9+/]*={0,2}$/.test(f.data))fail('INVALID_UPLOAD','上传文件元数据或编码无效');
+   if(accept.length&&!accept.some(a=>a.startsWith('.')?f.name.toLowerCase().endsWith(a):a.endsWith('/*')?f.type.toLowerCase().startsWith(a.slice(0,-1)):f.type.toLowerCase()===a))fail('INVALID_UPLOAD','文件不符合目标 accept 限制');
+   let bytes;try{const raw=win.atob(f.data);bytes=win.Uint8Array.from(raw,c=>c.charCodeAt(0));}catch{fail('INVALID_UPLOAD','上传文件编码无效');}
+   if(bytes.length!==f.size)fail('INVALID_UPLOAD','上传文件大小不匹配');
+   dt.items.add(new win.File([bytes],f.name,{type:f.type,lastModified:f.lastModified}));
+  }
+  guard();
+  const setter=Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,'files')?.set;
+  if(!setter)fail('INVALID_UPLOAD','浏览器不支持文件赋值');
+  sent=true;setter.call(n,dt.files);
+  // File value changes are expected; all other target and anchor identity remains bound.
+  for(const type of ['input','change']){
+   guard();
+   if(n.files.length!==dt.files.length||[...n.files].some((f,i)=>f.name!==dt.files[i].name||f.size!==dt.files[i].size||f.type!==dt.files[i].type||f.lastModified!==dt.files[i].lastModified))fail('TARGET_CHANGED','文件列表已变化，停止后续事件');
+   n.dispatchEvent(new win.Event(type,{bubbles:true,composed:true}));guard();
+  }
+  return {input:'file',files:p.value.slice()};
+ }finally{payload=null;}
+}
+function agentExecute(p,snap,doc,uploadFiles){
  if(p.action==='done')return;
  if(agentTool(p.action)?.route!=='content')throw Object.assign(new Error('该工具不能在网页执行'),{code:'UNSUPPORTED_ACTION',beforeDispatch:true});
  if(p.action==='scroll'&&p.id===undefined){return agentScroll(p,doc.scrollingElement||doc.documentElement,doc,true);}
  const ref=snap.nodes.get(p.id),n=ref?.node,frame=n&&agentFrame(n.ownerDocument);
+ if(p.action==='upload_file')return agentUpload(p,snap,uploadFiles);
+ if(n?.localName==='input'&&n.type==='file')throw Object.assign(new Error('文件目标只支持 upload_file'),{code:'UNSUPPORTED_ACTION',beforeDispatch:true});
  if(n?.closest(snap.sensitiveFields===true?'input[type="file"],input[type="hidden"]':agentSensitiveSelector)||frame?.closest(snap.sensitiveFields===true?'input[type="file"],input[type="hidden"]':agentSensitiveSelector))throw Object.assign(new Error('目标已变为敏感字段，未执行'),{code:'STALE',beforeDispatch:true});
  if(!agentLive(n)||frame?.closest('[hidden],[aria-hidden="true"],[data-page-agent]')||agentSignature(n)!==ref.signature||n.disabled||n.closest('[hidden],[aria-hidden="true"],[aria-disabled="true"],fieldset[disabled],[data-page-agent]'))throw Object.assign(new Error('页面目标已变化，请重新发送指令'),{code:'STALE'});
  // Frame targets act on their own document: its viewport, hit testing, event constructors and value setters.

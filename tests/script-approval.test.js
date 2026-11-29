@@ -120,7 +120,7 @@ test('only the trusted side panel can send task:script-approval',async()=>{
   vm.runInNewContext(fs.readFileSync('extension/background.js','utf8'),{chrome,URL,setTimeout,clearTimeout,importScripts(){},
     PageAgentSiteMemory:{createSiteMemory(){return {};}},PageAgentHistoryStore:{createHistoryStore(){return {async list(){return [];},async get(){return null;},async save(){},async remove(){},async interrupt(){}};},snapshot:v=>v},PageAgentBackend:{createService(){return {async init(){}};}},
     PageAgentTaskStore:{createTaskStore(){return {async migrate(){}};}},PageAgentBrowserTools:{createBrowserTools(){return {};}},
-    PageAgentRuntime:{createRuntime(d){deps=d;return runtime;}}});
+    PageAgentUploadFiles:{createStore(){return {};}},PageAgentRuntime:{createRuntime(d){deps=d;return runtime;}}});
   await new Promise(r=>setImmediate(r));
   const send=(m,s)=>new Promise(r=>listener(m,s,r));
   const message={type:'task:script-approval',tabId:1,taskId:'t',requestId:'r',allow:true};

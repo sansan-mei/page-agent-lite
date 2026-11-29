@@ -508,3 +508,27 @@ test('real-input approval card says what and where, hides resume, sends the deci
  assert.ok(order.indexOf('input-approval')>order.indexOf('timeline'),'input-approval is below the timeline');
  assert.ok(order.indexOf('input-grant')<order.indexOf('timeline'),'input-grant is above the timeline');
 });
+
+test('upload approval displays destination and names as text and sends only once decisions',async()=>{
+ const task={taskId:'upload',goal:'Upload',steps:0,prefs:{maxSteps:100},status:'paused',reason:'file_approval',events:[],files:[{id:'file_a',name:'<img>.txt',type:'text/plain',size:1}],fileRequest:{id:'request1',url:'https://example.test/upload',origin:'https://example.test',label:'Document',files:[{id:'file_a',name:'<img>.txt'}]}};
+ const f=await fixture(true,m=>m.type==='task:get'?{ok:true,value:task}:['task:file-approval','task:file-remove'].includes(m.type)?{ok:true,value:{...task,fileRequest:null}}:undefined);
+ assert.equal(f.document.getElementById('file-approval').hidden,false);
+ assert.equal(f.document.getElementById('file-destination').textContent,task.fileRequest.url);
+ assert.equal(f.document.getElementById('file-request-names').querySelector('img'),null);
+ assert.match(f.document.getElementById('file-request-names').textContent,/<img>/);
+ assert.equal(f.document.getElementById('resume').hidden,true);
+ f.document.getElementById('file-approve').click();await flush();
+ const message=f.calls.find(c=>c[1]?.type==='task:file-approval')[1];
+ assert.equal(message.requestId,'request1');assert.equal(message.taskId,'upload');assert.equal(message.allow,true);assert.equal(message.scope,'once');
+ assert.equal(f.document.getElementById('file-approval').hidden,true);
+ f.document.querySelector('#task-files button').click();await flush();
+ const removal=f.calls.find(c=>c[1]?.type==='task:file-remove')[1];assert.equal(removal.id,'file_a');assert.equal(removal.taskId,'upload');
+});
+
+test('rejecting a file request uses once scope and failed removal keeps metadata visible',async()=>{
+ const task={taskId:'upload',goal:'Upload',steps:0,prefs:{maxSteps:100},status:'paused',events:[],files:[{id:'file_a',name:'a.txt',size:1,type:'text/plain'}],fileRequest:{id:'request1',url:'https://example.test/upload',label:'Document',files:[{name:'a.txt'}]}};
+ const f=await fixture(true,m=>m.type==='task:get'?{ok:true,value:task}:m.type==='task:file-remove'?{ok:false,error:'File removal failed'}:m.type==='task:file-approval'?{ok:true,value:{...task,fileRequest:null}}:undefined);
+ f.document.getElementById('file-reject').click();await flush();
+ const message=f.calls.find(c=>c[1]?.type==='task:file-approval')[1];assert.equal(message.allow,false);assert.equal(message.scope,'once');assert.equal(message.requestId,'request1');
+ f.document.querySelector('#task-files button').click();await flush();assert.match(f.document.getElementById('task-files').textContent,/a.txt/);assert.match(f.document.getElementById('status').textContent,/File removal failed/);
+});

@@ -31,9 +31,9 @@ test('auto mode sends one native tool per registry action with forced single too
   assert.equal(P.agentTools().find(t=>t.function.name==='tab').function.parameters.properties.timeoutMs,undefined);
 });
 
-test('grouped model tools: 33 registry actions are offered as 23-25 tools and map back to registry actions',()=>{
+test('grouped model tools map back to every registered action',()=>{
   const names=caps=>P.agentTools(caps).map(t=>t.function.name);
-  assert.equal(names().length,23);assert.equal(names({scripts:true,vision:true,realInput:true}).length,25);
+  assert.equal(names().length,24);assert.equal(names({scripts:true,vision:true,realInput:true}).length,26);
   for(const gone of ['double_click','right_click','tab_switch','tab_open','tab_close','site_memory_read','site_memory_write','site_memory_delete','site_memory_clear','global_memory_read','global_memory_write','global_memory_delete','global_memory_clear'])assert.ok(!names({scripts:true,vision:true,realInput:true}).includes(gone),gone);
   const covered=new Set(names({scripts:true,vision:true,realInput:true}).flatMap(n=>C.agentToolMembers(n)));assert.deepEqual([...covered].sort(),C.agentToolNames().slice().sort(),'every registry action stays reachable');
   const spec=n=>P.agentTools().find(t=>t.function.name===n).function.parameters;
