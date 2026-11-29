@@ -980,6 +980,12 @@
   "mgSkillGeneral": {
     "message": "通用（所有网站）"
   },
+  "mgSkillUsage": {
+    "message": "已用 {1} 次，最近 {2}"
+  },
+  "mgSkillUnused": {
+    "message": "尚未使用"
+  },
   "optRealInputTitle": {
     "message": "真实输入与截图"
   },

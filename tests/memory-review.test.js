@@ -268,3 +268,27 @@ test('upgrading from v4 merges per-origin skills into the library with their ori
   assert.deepEqual(library.notes.map(n=>[n.id,n.sites,n.from]),[['login',['https://a.test'],'https://a.test'],['export',['https://b.test'],'https://b.test'],['export_2',['https://a.test'],'https://a.test']]);
   assert.ok(!factory.dbs.get('page-agent-memory').stores.has('skills'));
 });
+
+test('skill usage counts once per task without bumping the library version, and survives rewrites',async()=>{
+  const {createSiteMemory}=require('../extension/site-memory.js');
+  const factory=fakeIndexedDB();let clock=5;const skills=createSiteMemory({factory,scope:'skill',now:()=>clock});
+  await skills.change(null,{action:'write',id:'save',description:'Save a form',text:'1. Click Save',expectedVersion:0,source:'model'});
+  assert.equal(await skills.use('missing'),false);
+  assert.equal(createSiteMemory({factory}).use,undefined,'notes have no usage counter');
+  const plans=[{reply:'read',action:'skill_read',id:'save'},{reply:'again',action:'read_references',value:[{action:'skill_read',id:'save'},{action:'skill_read',id:'missing'}]},{reply:'完成',action:'done'}];
+  const data=new Map();let seq=0,turn=0;
+  const store={async get(id){return structuredClone(data.get(id)||null);},async set(id,t){data.set(id,structuredClone(t));},async remove(id){data.delete(id);},async list(){return [...data.values()].map(t=>structuredClone(t));}};
+  const tools={async tab(id){return {id,url:'https://a.test/1',status:'complete'};},async observe(){return {url:'https://a.test/1',snapshotId:'s',page:{text:'Q',elements:[]}};},async execute(){throw new Error('no page action');}};
+  const runtime=createRuntime({store,tools,siteMemory:memory(),globalMemory:memory(),skills,schedule:()=>{},cancelSchedule:async()=>{},uuid:()=>String(++seq),preferences:async()=>({maxSteps:20}),
+    model:async()=>({text:JSON.stringify(plans[Math.min(turn++,plans.length-1)])})});
+  clock=50;await runtime.start(1,'Save the form');for(let i=0;i<4&&(await runtime.get(1)).status==='running';i++)await runtime.tick(1);
+  assert.equal((await runtime.get(1)).results.filter(r=>r.action==='skill_read'&&r.result?.skill).length,2);
+  let library=await skills.read(null);
+  assert.deepEqual([library.version,library.notes[0].useCount,library.notes[0].lastUsedAt],[1,1,50]);
+  clock=90;await runtime.finish(1);await runtime.start(1,'Save it again');turn=0;for(let i=0;i<4&&(await runtime.get(1)).status==='running';i++)await runtime.tick(1);
+  library=await skills.read(null);assert.deepEqual([library.notes[0].useCount,library.notes[0].lastUsedAt],[2,90]);
+  const rewritten=await skills.change(null,{action:'write',id:'save',description:'Save a form',text:'1. Click Save, then check the toast',expectedVersion:1,source:'model'});
+  assert.deepEqual([rewritten.version,rewritten.notes[0].useCount,rewritten.notes[0].lastUsedAt],[2,2,90]);
+  const review=JSON.parse(P.reviewInput({origin:'https://a.test',goal:'g'},null,null,rewritten));
+  assert.deepEqual([review.skills[0].useCount,review.skills[0].lastUsedAt,review.skills[0].updatedAt],[2,90,90]);assert.equal(typeof review.reviewedAt,'number');
+});

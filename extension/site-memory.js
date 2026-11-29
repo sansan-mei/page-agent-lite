@@ -107,15 +107,32 @@
             const current=request.result||empty(origin);
             if(current.version!==expectedVersion)throw conflict();
             let notes=current.notes.filter(n=>action==='clear'?false:n.id!==id);
-            if(action==='write')notes.push({id,...(skill?{description:description.trim(),sites,from}:{}),text:text.trim(),source:source==='model'?'model':'user',createdAt:current.notes.find(n=>n.id===id)?.createdAt||now(),updatedAt:now()});
+            const previous=current.notes.find(n=>n.id===id);
+            if(action==='write')notes.push({id,...(skill?{description:description.trim(),sites,from,...(previous?.useCount?{useCount:previous.useCount,lastUsedAt:previous.lastUsedAt}:{})}:{}),text:text.trim(),source:source==='model'?'model':'user',createdAt:previous?.createdAt||now(),updatedAt:now()});
             if(notes.length>limits.count||JSON.stringify(notes).length>limits.size)throw new Error(limits.message);
             saved={...empty(origin),version:current.version+1,notes};store.put(saved);
           }catch(e){error=e;tx.abort();}
         };
       });
     }
+    // Skill usage counters leave the version alone so they never conflict with or invalidate reviews and edits.
+    async function use(id){
+      if(!skill)throw new Error('长期记忆操作无效');
+      validNote(id,'use');
+      const db=await open();
+      return new Promise((resolve,reject)=>{
+        const tx=db.transaction(storeName,'readwrite'),store=tx.objectStore(storeName);let found=false;
+        tx.oncomplete=()=>resolve(found);tx.onabort=()=>reject(new Error('记录技能使用失败'));tx.onerror=()=>{};
+        const request=store.get('skills');
+        request.onsuccess=()=>{
+          const current=request.result;
+          if(!current?.notes.some(n=>n.id===id))return;
+          found=true;store.put({...current,notes:current.notes.map(n=>n.id===id?{...n,useCount:(n.useCount||0)+1,lastUsedAt:now()}:n)});
+        };
+      });
+    }
     async function close(){if(opening){const db=await opening;db.close();opening=null;}}
-    return {read,change,close};
+    return {read,change,close,...(skill?{use}:{})};
   }
   // Task images: the side panel stores drafts (taskId null); submit claims them for one task; ending or
   // clearing the task deletes them; prune drops images of tasks that no longer run and stale drafts.

@@ -206,6 +206,10 @@
           result=skill?{version:current.version,skill:{id:skill.id,description:skill.description,sites,text:skill.text,updatedAt:skill.updatedAt},...(crossSite?{crossSite:true,writtenOn:skill.from||null}:{})}:{version:current.version,error:'没有此技能'};
         }catch(e){result={error:e.message,code:e.code||'SKILL_ERROR'};}
         if(signal.aborted)return;
+        // Usage counts once per task; a failed counter update never blocks the read.
+        const readBefore=[...(t.results||[]),...(t.contextArchive||[]).flatMap(a=>a.results||[])].some(r=>r.action==='skill_read'&&r.request?.id===plan.id&&r.result?.skill);
+        if(result.skill&&!readBefore)await skills.use?.(plan.id).catch(()=>{});
+        if(signal.aborted)return;
         t.phase='observe';t.pending=null;t.results=t.results.concat({origin:t.origin,tabRef:refOf(t),request:plan,time:now(),action:plan.action,result});event(t,'技能：读取 '+plan.id+(result.error?' · '+result.error:''));await store.set(t.tabId,t);
       });
     }

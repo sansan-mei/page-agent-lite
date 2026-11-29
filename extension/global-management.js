@@ -56,7 +56,7 @@
       for(const skill of data.notes){
         const item=document.createElement('div'),title=document.createElement('p'),where=document.createElement('p'),steps=document.createElement('p');
         title.textContent=t('commonLabelValue',skill.id,skill.description);
-        where.className='hint';where.textContent=skill.sites?.length?t('mgSkillSites',skill.sites.join(', ')):t('mgSkillGeneral');
+        where.className='hint';where.textContent=(skill.sites?.length?t('mgSkillSites',skill.sites.join(', ')):t('mgSkillGeneral'))+' · '+(skill.useCount?t('mgSkillUsage',skill.useCount,new Date(skill.lastUsedAt).toLocaleString()):t('mgSkillUnused'));
         steps.textContent=skill.text;item.append(title,where,steps);
         const remove=document.createElement('button');remove.type='button';remove.textContent=t('commonDelete');remove.addEventListener('click',()=>void changeSkills('delete',{id:skill.id}));item.append(remove);
         $('skills').append(item);

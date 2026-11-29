@@ -980,6 +980,12 @@
   "mgSkillGeneral": {
     "message": "General (any site)"
   },
+  "mgSkillUsage": {
+    "message": "Used {1} times, last {2}"
+  },
+  "mgSkillUnused": {
+    "message": "Not used yet"
+  },
   "optRealInputTitle": {
     "message": "Real input & screenshots"
   },
