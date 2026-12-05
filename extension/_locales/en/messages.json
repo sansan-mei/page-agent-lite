@@ -183,7 +183,28 @@
     "message": "Goal"
   },
   "spGoalModeTitle": {
-    "message": "When on, unverified results, stale targets and obstacles are replanned automatically until the task is done, stopped or out of steps"
+    "message": "When on, unverified results, stale targets and obstacles are replanned automatically until the task is done, stopped or out of steps; scripts, screenshots and real clicks run without asking each time. Click to turn on (asks to confirm)"
+  },
+  "spGoalModeTitleOn": {
+    "message": "Goal mode is on: automatic replanning; scripts, screenshots and real clicks run without asking each time. Click to turn off"
+  },
+  "spGoalConfirmTitle": {
+    "message": "Turn on goal mode?"
+  },
+  "spGoalConfirmText": {
+    "message": "The assistant will run scripts it writes, take screenshots and send real mouse clicks on pages where you are signed in, without asking each time; page content could steer it into actions you did not expect. This also turns on real input & screenshots and asks for script permission if needed. Use it only for sites and tasks you trust; you can turn it off anytime."
+  },
+  "spGoalConfirmOn": {
+    "message": "Turn on"
+  },
+  "spGoalConfirmCancel": {
+    "message": "Cancel"
+  },
+  "spGoalNotice": {
+    "message": "Goal mode: scripts, screenshots and real clicks run automatically"
+  },
+  "spGoalNoticeOff": {
+    "message": "Turn off"
   },
   "spAttach": {
     "message": "Add attachments"

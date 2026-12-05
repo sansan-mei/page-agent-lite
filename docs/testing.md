@@ -76,6 +76,7 @@ git diff --check
 - 英文界面只有 Node + linkedom 检查与一次英文侧栏截图；真实 Chrome 中 `__MSG_*__` 名称、`chrome.i18n` 语言切换与设置页英文布局未在浏览器验证。`ui-preview.cjs` 的长对话步骤仍用旧 `task:1` 存储键推送更新，当前会在该步失败。
 - 目标模式与核对后重新规划：次数上限、未确定点击放行、完成条件重规划、侧栏开关与后台命令校验只有 Node 模拟；真实模型在目标模式下是否会重复副作用、真实富文本编辑器的空白改写是否都被宽松比较覆盖均未验证。
 - `debugger` 真实输入：会话按需 attach/复用/释放、提示条取消、占用、中途断开、代次变化不发送，以及输入选择（只有到不了时自动回退、`trusted:true` 只发真实输入、已发出的合成点击不重发，含延迟 3 秒生效的回归）、内容脚本坐标与框架偏移只有 Node 替身（假 `chrome.debugger` + linkedom）；真实点击是否被网站接受、真实 Chrome 的提示条、取消行为、DevTools 同时打开、worker 终止后会话是否保留、坐标在缩放/高 DPI 下的准确性均未验证。
+- 目标模式开启确认：确认卡片、取消不写存储不请求权限、确认按钮内请求 `userScripts`、常驻提示与一键关闭、悬停说明随状态切换只有 Node + linkedom（`tests/goal-mode.test.js`）；真实 Chrome 中的布局未验证。
 - 目标模式免批准：脚本、截图、`trusted:true` 不暂停直接执行、普通点击带 `inputApproval='task'`、关闭目标模式后恢复暂停、开关关闭时仍 `REAL_INPUT_DISABLED` 只有 Node 模拟（`tests/goal-mode-approvals.test.js`）；真实 Chrome 中未验证。
 - 截图/真实输入批准：三类动作 attach 前暂停、拒绝 `REAL_INPUT_DENIED`、允许一次只执行一次、本任务授权同标签同来源免卡片并在撤销/换来源/关开关后恢复暂停、worker 重启不执行待批准请求、停止/接管/导航作废、到不了目标只在本任务授权下回退、缺少批准的 browser-tools 不量不连、侧栏卡片与后台消息校验只有 Node 替身（`tests/real-input-approval.test.js` 等）；`browser-smoke.cjs` 在真实 Chrome 中覆盖 `trusted:true` 暂停、卡片文字、点「允许一次」后一次真实点击；截图与 `click_point` 的批准、本任务授权和拒绝在真实 Chrome 中未验证。
 - 「真实输入与截图」开关：关闭时不 attach、`REAL_INPUT_DISABLED`、提示词与工具里无截图来源/`click_point`/`trusted`、关闭即 detach、设置行与开启目标模式时打开开关只有 Node + linkedom（`tests/real-input-setting.test.js`）；`browser-smoke.cjs` 在真实 Chrome 中点设置行开启开关并核对存储；真实 Chrome 中关闭时提示条消失未验证。

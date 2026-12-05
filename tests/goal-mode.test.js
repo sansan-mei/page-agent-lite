@@ -130,11 +130,12 @@ test('side panel goal toggle persists across panels, arms every new task and swi
    return {ok:true,value:null};},async openOptionsPage(){}},storage:{local:{async get(k){return k in local?{[k]:local[k]}:{};},async set(v){Object.assign(local,v);}},onChanged:{addListener(){}}}};
   runUi('extension/sidepanel.js',{chrome,document,window,URL,Date});await flush();await flush();
   const submit=async text=>{document.getElementById('instruction').value=text;document.getElementById('chat').dispatchEvent(new window.Event('submit',{cancelable:true}));await flush();return calls.filter(m=>m.type==='task:submit').at(-1);};
-  return {toggle:document.getElementById('goal-mode'),click:async()=>{document.getElementById('goal-mode').dispatchEvent(new window.Event('click'));await flush();},submit};
+  const $=id=>document.getElementById(id),fire=async id=>{$(id).dispatchEvent(new window.Event('click'));await flush();};
+  return {$,toggle:$('goal-mode'),click:()=>fire('goal-mode'),confirm:()=>fire('goal-confirm-on'),cancel:()=>fire('goal-confirm-cancel'),off:()=>fire('goal-notice-off'),submit};
  };
  let panel=await openPanel();
  assert.equal(panel.toggle.getAttribute('aria-pressed'),'false');assert.equal(panel.toggle.textContent,'目标模式');
- await panel.click();
+ await panel.click();await panel.confirm();
  assert.equal(panel.toggle.getAttribute('aria-pressed'),'true');assert.equal(local.goalMode,true);assert.equal(calls.some(m=>m.type==='task:goal-mode'),false);
  assert.equal((await panel.submit('移动成果')).goalMode,true);
  task={...task,status:'ended'};
@@ -146,6 +147,33 @@ test('side panel goal toggle persists across panels, arms every new task and swi
  assert.deepEqual(calls.filter(m=>m.type==='task:goal-mode').map(({enabled})=>enabled),[false],'the live task is switched off too');
  panel=await openPanel();
  assert.equal(panel.toggle.getAttribute('aria-pressed'),'false');assert.equal((await panel.submit('普通任务')).goalMode,false);
+});
+
+test('turning goal mode on asks to confirm first; cancel changes nothing; the notice and hover text follow the state',async()=>{
+ const local={},requests=[],calls=[];
+ const {document,window}=parseHTML(fs.readFileSync('extension/sidepanel.html','utf8'));
+ const chrome={tabs:{async query(){return [{id:9,url:'https://example.test/cv',title:'CV'}];},onRemoved:{addListener(){}},onActivated:{addListener(){}},onUpdated:{addListener(){}}},
+  permissions:{async contains(){return false;},onAdded:{addListener(){}},onRemoved:{addListener(){}},request(q){requests.push(q);return Promise.resolve(false);}},
+  runtime:{async sendMessage(m){calls.push(m);return {ok:true,value:null};},async openOptionsPage(){}},
+  storage:{local:{async get(k){return k in local?{[k]:local[k]}:{};},async set(v){Object.assign(local,v);}},onChanged:{addListener(){}}}};
+ runUi('extension/sidepanel.js',{chrome,document,window,URL,Date,PageAgentScriptTools:require('../extension/script-tools.js')});await flush();await flush();
+ const $=id=>document.getElementById(id),fire=async id=>{$(id).dispatchEvent(new window.Event('click'));await flush();await flush();};
+ const tr=key=>chrome_i18n.getMessage(key);
+ assert.equal($('goal-mode-notice').hidden,true);assert.equal($('goal-mode').title,tr('spGoalModeTitle'));assert.match($('goal-mode').title,/脚本、截图与真实点击自动执行/);
+ await fire('goal-mode');
+ assert.equal($('goal-mode-confirm').hidden,false,'the toggle only opens the confirm card');assert.match($('goal-mode-confirm').textContent,/诱导/);
+ assert.equal($('goal-mode').getAttribute('aria-pressed'),'false');assert.deepEqual(local,{});assert.equal(requests.length,0);
+ await fire('goal-confirm-cancel');
+ assert.equal($('goal-mode-confirm').hidden,true);assert.deepEqual(local,{});assert.equal(requests.length,0);
+ await fire('goal-mode');await fire('goal-mode');assert.equal($('goal-mode-confirm').hidden,true,'clicking the toggle again closes the card');
+ await fire('goal-mode');await fire('goal-confirm-on');
+ assert.equal($('goal-mode').getAttribute('aria-pressed'),'true');assert.equal(local.goalMode,true);assert.equal(local.debuggerEnabled,true);assert.equal(requests.length,1);
+ assert.equal($('goal-mode-confirm').hidden,true);assert.equal($('goal-mode-notice').hidden,false);assert.equal($('goal-mode').title,tr('spGoalModeTitleOn'));
+ // Off from the notice or the toggle never asks.
+ await fire('goal-notice-off');
+ assert.equal(local.goalMode,false);assert.equal($('goal-mode-notice').hidden,true);assert.equal($('goal-mode-confirm').hidden,true);assert.equal($('goal-mode').title,tr('spGoalModeTitle'));
+ await fire('goal-mode');assert.equal($('goal-mode-confirm').hidden,false);await fire('goal-confirm-on');await fire('goal-mode');
+ assert.equal(local.goalMode,false);assert.equal($('goal-mode-confirm').hidden,true);
 });
 
 test('turning goal mode on requests userScripts in the click and hints once when the Chrome toggle is off',async()=>{
@@ -163,7 +191,8 @@ test('turning goal mode on requests userScripts in the click and hints once when
   runUi('extension/sidepanel.js',{chrome,document,window,URL,Date,PageAgentScriptTools:S});await flush();await flush();
   const $=id=>document.getElementById(id);
   // inClick marks whether request() ran synchronously inside the click dispatch (user gesture).
-  const click=async()=>{state.inClick=true;$('goal-mode').dispatchEvent(new window.Event('click'));state.inClick=false;await flush();await flush();};
+  // Turning on goes through the confirm card; its button is the user gesture.
+  const click=async()=>{$('goal-mode').dispatchEvent(new window.Event('click'));if(!$('goal-mode-confirm').hidden){state.inClick=true;$('goal-confirm-on').dispatchEvent(new window.Event('click'));state.inClick=false;}await flush();await flush();};
   const fire=(el,type='click')=>el.dispatchEvent(new window.Event(type));
   return {$,log,state,click,fire,document,requests:()=>log.filter(e=>e[0]==='request')};
  };

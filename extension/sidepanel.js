@@ -313,7 +313,10 @@
     $('start').disabled=busy||tabId===null;
     for(const id of ['grant','grant-all'])$(id).disabled=busy||tabId===null||!tabOrigin;
     const ongoing=ongoingTask();
-    $('goal-mode').setAttribute('aria-pressed',String(goalOn()));$('goal-mode').disabled=busy||tabId===null;
+    $('goal-mode').setAttribute('aria-pressed',String(goalOn()));$('goal-mode').disabled=busy||tabId===null;$('goal-mode').title=t(goalOn()?'spGoalModeTitleOn':'spGoalModeTitle');
+    $('goal-mode-notice').hidden=!goalOn();$('goal-notice-off').disabled=busy||tabId===null;
+    if(goalOn())$('goal-mode-confirm').hidden=true;
+    $('goal-confirm-on').disabled=busy||tabId===null;
     $('attach').disabled=busy||adding||addingFiles||tabId===null;
     $('start').textContent=t('spSend');
     $('start').title=ongoing?t('spSendContinue'):t('spSendStart');
@@ -563,12 +566,18 @@
   // The toggle is flipped in another tab: re-check when the panel becomes visible again.
   document.addEventListener('visibilitychange',()=>{if(!$('script-setup').hidden&&document.visibilityState!=='hidden')void refreshScripts();});
   globalThis.addEventListener?.('focus',()=>{if(!$('script-setup').hidden)void refreshScripts();});
-  $('goal-mode').addEventListener('click',()=>{
-    if(busy)return;goalMode=!goalMode;
+  // Goal mode runs scripts and real input without asking, so turning it on needs an explicit confirm; the confirm
+  // click is the user gesture for the userScripts request. Turning it off never asks.
+  function setGoalMode(on){
+    if(busy)return;goalMode=on;$('goal-mode-confirm').hidden=true;
     if(goalMode)prepareScripts();else setupHint('script-toggle-setup',false);
     void chrome.storage.local?.set(goalMode?{goalMode,debuggerEnabled:true}:{goalMode})?.catch(()=>{});
     if(ongoingTask()&&task.goalMode!==goalMode)void action('task:goal-mode',{taskId:task.taskId,enabled:goalMode});else render();
-  });
+  }
+  $('goal-mode').addEventListener('click',()=>{if(busy)return;if(goalMode)setGoalMode(false);else $('goal-mode-confirm').hidden=!$('goal-mode-confirm').hidden;});
+  $('goal-confirm-on').addEventListener('click',()=>setGoalMode(true));
+  $('goal-confirm-cancel').addEventListener('click',()=>{$('goal-mode-confirm').hidden=true;});
+  $('goal-notice-off').addEventListener('click',()=>{if(goalMode)setGoalMode(false);});
   async function loadGoalMode(){
     try{const value=(await chrome.storage.local.get('goalMode')).goalMode;goalMode=value===true;render();}catch{}
   }

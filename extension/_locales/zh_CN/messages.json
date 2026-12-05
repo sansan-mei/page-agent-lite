@@ -183,7 +183,28 @@
     "message": "目标模式"
   },
   "spGoalModeTitle": {
-    "message": "开启后，核对未通过、目标失效或遇到阻碍时自动重新规划，直到完成、停止或用完轮数"
+    "message": "开启后，核对未通过、目标失效或遇到阻碍时自动重新规划，直到完成、停止或用完轮数；脚本、截图与真实点击自动执行，不再逐次询问。点击开启（需确认）"
+  },
+  "spGoalModeTitleOn": {
+    "message": "目标模式已开启：自动重新规划，脚本、截图与真实点击自动执行，不再逐次询问。点击关闭"
+  },
+  "spGoalConfirmTitle": {
+    "message": "开启目标模式？"
+  },
+  "spGoalConfirmText": {
+    "message": "开启后，助手会在你已登录的网页中自动执行它编写的脚本、截图和真实鼠标点击，不再逐次询问；网页内容可能诱导助手做出你未预期的操作。同时会打开「真实输入与截图」，需要时请求脚本执行权限。只在你信任的网站和任务中开启，可随时关闭。"
+  },
+  "spGoalConfirmOn": {
+    "message": "开启"
+  },
+  "spGoalConfirmCancel": {
+    "message": "取消"
+  },
+  "spGoalNotice": {
+    "message": "目标模式：脚本、截图与真实点击自动执行"
+  },
+  "spGoalNoticeOff": {
+    "message": "关闭"
   },
   "spAttach": {
     "message": "添加附件"

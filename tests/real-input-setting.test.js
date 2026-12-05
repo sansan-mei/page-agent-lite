@@ -168,7 +168,7 @@ test('turning goal mode on switches real input & screenshots on in the same clic
   permissions:{async contains(){return true;},onAdded:{addListener(){}},onRemoved:{addListener(){}},request(){return Promise.resolve(true);}},
   runtime:{id:'abcdef',async sendMessage(){return {ok:true,value:null};},async openOptionsPage(){}},storage:s.api};
  runUi('extension/sidepanel.js',{chrome,document,window,URL,Date});await flush();await flush();
- const $=id=>document.getElementById(id),goal=async()=>{$('goal-mode').dispatchEvent(new window.Event('click'));await flush();await flush();};
+ const $=id=>document.getElementById(id),goal=async()=>{$('goal-mode').dispatchEvent(new window.Event('click'));if(!$('goal-mode-confirm').hidden)$('goal-confirm-on').dispatchEvent(new window.Event('click'));await flush();await flush();};
  assert.equal($('real-input-setup'),null,'no separate hint to turn it on');
  assert.equal(s.local.debuggerEnabled,undefined);
  await goal();
