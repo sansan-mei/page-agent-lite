@@ -150,11 +150,12 @@ test('side panel goal toggle persists across panels, arms every new task and swi
 });
 
 test('turning goal mode on asks to confirm first; cancel changes nothing; the notice and hover text follow the state',async()=>{
- const local={},requests=[],calls=[];
+ const local={},requests=[],calls=[],t=Date.now();
+ const task={taskId:'t1',goal:'Work',origin:'https://example.test',status:'running',steps:0,prefs:{maxSteps:100},events:[],results:[],updatedAt:t};
  const {document,window}=parseHTML(fs.readFileSync('extension/sidepanel.html','utf8'));
  const chrome={tabs:{async query(){return [{id:9,url:'https://example.test/cv',title:'CV'}];},onRemoved:{addListener(){}},onActivated:{addListener(){}},onUpdated:{addListener(){}}},
   permissions:{async contains(){return false;},onAdded:{addListener(){}},onRemoved:{addListener(){}},request(q){requests.push(q);return Promise.resolve(false);}},
-  runtime:{async sendMessage(m){calls.push(m);return {ok:true,value:null};},async openOptionsPage(){}},
+  runtime:{async sendMessage(m){calls.push(m);if(m.type==='task:get')return {ok:true,value:task};if(m.type==='task:goal-mode'){task.goalMode=m.enabled;return {ok:true,value:task};}return {ok:true,value:null};},async openOptionsPage(){}},
   storage:{local:{async get(k){return k in local?{[k]:local[k]}:{};},async set(v){Object.assign(local,v);}},onChanged:{addListener(){}}}};
  runUi('extension/sidepanel.js',{chrome,document,window,URL,Date,PageAgentScriptTools:require('../extension/script-tools.js')});await flush();await flush();
  const $=id=>document.getElementById(id),fire=async id=>{$(id).dispatchEvent(new window.Event('click'));await flush();await flush();};

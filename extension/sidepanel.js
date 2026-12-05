@@ -314,7 +314,8 @@
     for(const id of ['grant','grant-all'])$(id).disabled=busy||tabId===null||!tabOrigin;
     const ongoing=ongoingTask();
     $('goal-mode').setAttribute('aria-pressed',String(goalOn()));$('goal-mode').disabled=busy||tabId===null;$('goal-mode').title=t(goalOn()?'spGoalModeTitleOn':'spGoalModeTitle');
-    $('goal-mode-notice').hidden=!goalOn();$('goal-notice-off').disabled=busy||tabId===null;
+    // Listed with the task's approval notices under the goal, so only while a task is shown.
+    $('goal-mode-notice').hidden=!goalOn()||historyOpen||$('task').hidden;$('goal-notice-off').disabled=busy||tabId===null;
     if(goalOn())$('goal-mode-confirm').hidden=true;
     $('goal-confirm-on').disabled=busy||tabId===null;
     $('attach').disabled=busy||adding||addingFiles||tabId===null;
