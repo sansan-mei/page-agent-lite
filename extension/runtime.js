@@ -11,16 +11,17 @@
   const S = typeof module !== 'undefined' ? require('./script-tools.js') : root.PageAgentScriptTools;
   // Side-panel approvals share one state machine: a paused request the user decides (once / this task / deny) and an
   // optional task-scope grant bound to the executing tab and origin. script: run_script. input: every chrome.debugger use
-  // (page screenshot, click_point, trusted click/hover); such pending actions carry inputKind.
+  // (page screenshot, click_point, trusted click/hover); such pending actions carry inputKind. Kinds with a goal message
+  // skip the pause while the task is in goal mode.
   const APPROVALS={
     script:{request:'scriptRequest',grant:'scriptApproval',reason:'script_approval',stale:'script_stale',noun:'脚本',denied:'SCRIPT_REJECTED',discarded:'SCRIPT_DISCARDED',owns:p=>p?.plan?.action==='run_script',
       deny:'用户拒绝执行该脚本，脚本未运行；不要重复提交同一脚本，改用其他方法或询问用户',denyEvent:'你拒绝了脚本，未执行；助手将改用其他方法',once:'你已批准脚本，执行一次',
-      task:o=>'你已允许本任务在 '+o+' 自动执行脚本（同一标签页与网站；可随时撤销）；执行这段脚本',auto:'本任务已允许脚本自动执行：执行一次，完整代码见对话记录',wait:'等待你在侧栏批准脚本：批准后执行，拒绝则改用其他方法',revoked:'已撤销本任务的脚本自动批准；之后的脚本需逐次批准'},
+      task:o=>'你已允许本任务在 '+o+' 自动执行脚本（同一标签页与网站；可随时撤销）；执行这段脚本',auto:'本任务已允许脚本自动执行：执行一次，完整代码见对话记录',goal:'目标模式：脚本自动执行一次，完整代码见对话记录',wait:'等待你在侧栏批准脚本：批准后执行，拒绝则改用其他方法',revoked:'已撤销本任务的脚本自动批准；之后的脚本需逐次批准'},
     file:{request:'fileRequest',grant:'fileApproval',reason:'file_approval',stale:'file_stale',noun:'文件上传',denied:'FILE_UPLOAD_DENIED',discarded:'FILE_UPLOAD_DISCARDED',owns:p=>p?.plan?.action==='upload_file',
       deny:'用户拒绝此次文件上传，未向网页提供文件；不要重复请求同一上传',denyEvent:'你拒绝了文件上传，未执行',once:'你已允许一次文件上传',task:o=>'你已允许本任务在 '+o+' 上传文件（同一标签页与网站，含后续添加的文件；可随时撤销）',auto:'本任务已允许向此网站上传文件',revoked:'已撤销本任务的文件上传自动批准',wait:'等待你确认文件及接收网站，批准前不向网页提供文件'},
     input:{request:'inputRequest',grant:'inputApproval',reason:'real_input_approval',stale:'input_stale',noun:'真实输入',denied:'REAL_INPUT_DENIED',discarded:'REAL_INPUT_DISCARDED',owns:p=>!!p?.inputKind,
       deny:'用户拒绝了这次截图/真实输入，未连接调试通道，未执行；不要重复请求，改用快照元素 ID、observe 或询问用户',denyEvent:'你拒绝了截图/真实输入，未执行',once:'你已允许一次截图/真实输入',
-      task:o=>'你已允许本任务在 '+o+' 使用截图与真实输入（同一标签页与网站；可随时撤销）',auto:'本任务已允许截图与真实输入：直接执行',wait:'等待你在侧栏允许截图/真实输入（浏览器会显示调试提示条）',revoked:'已撤销本任务的截图与真实输入自动批准；之后每次需批准'}};
+      task:o=>'你已允许本任务在 '+o+' 使用截图与真实输入（同一标签页与网站；可随时撤销）',auto:'本任务已允许截图与真实输入：直接执行',goal:'目标模式：截图/真实输入直接执行',wait:'等待你在侧栏允许截图/真实输入（浏览器会显示调试提示条）',revoked:'已撤销本任务的截图与真实输入自动批准；之后每次需批准'}};
   // An approval-gated action that never reached the page: rejected, stale or discarded before dispatch.
   function notRun(t,pending,code,message,recovery='observe',time=Date.now()){
     const action=pending.plan?.action||'run_script';
@@ -1069,8 +1070,8 @@
           await execute(decided,pending,live);return;
         }
         if(plan.action==='run_script'){
-          // Nothing runs until the user approves this exact code in the side panel, or the user
-          // allowed scripts for this task on this same tab and origin.
+          // Nothing runs until the user approves this exact code in the side panel, the user allowed scripts for this
+          // task on this same tab and origin, or the task is in goal mode.
           const {code,world}=S.source(plan);
           const decided=await gate('script',task,snap,{code,world,snapshotId:snap.snapshotId||null,reply:plan.reply},{pending,prepare:t=>event(t,plan.reply),onGrant:t=>{t.pending=pending;t.retries=0;}});
           if(!decided)return;
@@ -1474,14 +1475,16 @@
       for(const entry of task.results||[])tally(entry);
       return {schema:'page-agent-diagnostics',version:1,generatedAt:now(),scope:'current_task_statistics',status:pick(task.status,['running','waiting_page','waiting_confirmation','paused','stopped','failed','completed','ended']),phase:pick(task.phase,['observe','thinking','executing','verifying','compacting','idle','confirm','approved']),steps:count(task.steps),maxSteps:count(task.prefs?.maxSteps),counts:{observations:count(task.metrics?.observations),actions:count(task.metrics?.actions),verifications:count(task.metrics?.verifications)},timings,outcomes};
     }
-    // Approval gate: proceeds at once under a task-scope grant for this tab and origin (decided on the stored record, so
-    // a revoke wins) and returns the task; otherwise pauses with task[request] for the side panel and returns null.
+    // Approval gate: proceeds at once under a task-scope grant for this tab and origin, or in goal mode for kinds that
+    // allow it (decided on the stored record, so a revoke or goal mode off wins) and returns the task; otherwise pauses
+    // with task[request] for the side panel and returns null.
     async function gate(kind,task,snap,request,{pending=null,prepare=()=>{},onGrant=()=>{}}={}){
       const k=APPROVALS[kind];let granted=false;
       const decided=await update(task.tabId,task.token,t=>{
         prepare(t);
         const grant=t[k.grant],held=pending||t.pending;
         if(grant?.scope==='task'&&grant.tabId===task.tabId&&t.tabId===task.tabId&&grant.origin===t.origin&&originOf(snap)===grant.origin){granted=true;onGrant(t);event(t,k.auto);return;}
+        if(k.goal&&t.goalMode===true&&t.tabId===task.tabId&&originOf(snap)===t.origin){granted=true;onGrant(t);event(t,k.goal);return;}
         if(grant)t[k.grant]=null;
         t.status='paused';t.reason=k.reason;t.phase='observe';t.pending=null;t.check=null;t.waitDeadline=null;t.nextObservation=null;
         t[k.request]={id:uuid(),...request,url:snap.url,origin:t.origin,documentId:snap.documentId||null,time:now(),pending:held};
@@ -1490,8 +1493,8 @@
       return granted?decided:null;
     }
     // inputApproval for browser-tools: 'action' = this gated action was approved; 'task' = a task-scope grant on this tab
-    // and origin, which also lets an unreachable target fall back to real input.
-    const inputApprovalOf=(task,pending)=>pending.inputKind?'action':task.inputApproval?.scope==='task'&&task.inputApproval.tabId===task.tabId&&task.inputApproval.origin===task.origin?'task':null;
+    // and origin, or goal mode, which also lets an unreachable target fall back to real input.
+    const inputApprovalOf=(task,pending)=>pending.inputKind?'action':task.goalMode===true||task.inputApproval?.scope==='task'&&task.inputApproval.tabId===task.tabId&&task.inputApproval.origin===task.origin?'task':null;
     async function execute(task, pending, live) {
       // Checkpoint BEFORE emitting a side effect. On worker restart this phase
       // pauses for inspection rather than silently duplicating a click.

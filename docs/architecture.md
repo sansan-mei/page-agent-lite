@@ -56,11 +56,11 @@ background.js ── runtime.js ── prompts.js ── backend.js ── 模�
 
 ## 权限与信任边界
 
-- 安装时权限：`tabs`、`scripting`、`storage`、`sidePanel`、`alarms`、`webNavigation`（识别框架 ID、父框架与导航地址）、`debugger`（只发真实鼠标输入（含 `click_point` 坐标点击）和截取 `view_image` 截图，不能设为可选权限；只在设置开关 `debuggerEnabled` 开启且用户在侧栏批准后按需连接，见[真实输入](browser-tools.md#真实输入)与[截图](browser-tools.md#截图)）。主机权限是可选的 `http://*/*`、`https://*/*`，只由用户手势申请。`userScripts` 是可选权限，只在设置页「脚本执行」点击或侧栏开启目标模式时申请（安装不提示）。
+- 安装时权限：`tabs`、`scripting`、`storage`、`sidePanel`、`alarms`、`webNavigation`（识别框架 ID、父框架与导航地址）、`debugger`（只发真实鼠标输入（含 `click_point` 坐标点击）和截取 `view_image` 截图，不能设为可选权限；只在设置开关 `debuggerEnabled` 开启且用户在侧栏批准（目标模式下免批准）后按需连接，见[真实输入](browser-tools.md#真实输入)与[截图](browser-tools.md#截图)）。主机权限是可选的 `http://*/*`、`https://*/*`，只由用户手势申请。`userScripts` 是可选权限，只在设置页「脚本执行」点击或侧栏开启目标模式时申请（安装不提示）。
 - 浏览器内部页可承载对话，不注入或读取 DOM；进入普通网页前仍须授权目标来源。
 - 导航要求浏览器主机权限，不再要求逐站加入任务；来源切换自动记录目标并隔离旧站点上下文。读取和操作仍绑定任务当前来源；跨源嵌入框架可沿用用户已记住的顶层来源→框架来源授权，见[网页工具](browser-tools.md#iframe)。
 - `storage.local` 初始化时限定为 `TRUSTED_CONTEXTS`；API 不可用则拒绝初始化。
-- 动作必须在 `agentToolRegistry` 中（冻结对象，运行时不可注册）；内容执行器拒绝 runtime/browser 路由的动作。模型生成的代码只能经 run_script 由 `userScripts` 执行，商店包每次须侧栏批准。
+- 动作必须在 `agentToolRegistry` 中（冻结对象，运行时不可注册）；内容执行器拒绝 runtime/browser 路由的动作。模型生成的代码只能经 run_script 由 `userScripts` 执行，商店包每次须侧栏批准（目标模式下免批准）。
 
 受控上传不新增权限、依赖、原生助手或调试命令。原文件只由可信扩展上下文暂存，按次获批后才发给目标网页；模型输入与网页上传为独立通道，见[附件上下文](context-and-skills.md#上传文件上下文)和[上传协议](browser-tools.md#受控文件上传)。
 

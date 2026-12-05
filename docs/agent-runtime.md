@@ -52,7 +52,7 @@
 | 只读结果重复而无网页动作暂停 | 6 次 | 8 次 |
 | `uncertainClicks` | 运行时拦截同文档同目标 | 不拦截，只作为提示交给模型 |
 
-模型输入带 `goalMode=true`，提示模型优先重新规划、只在页面显示效果缺失时重做，且不重复可能已发生的提交/删除/支付/发送。不变的边界：轮数预算、`executing` 中断只读核对、重新观察或暂停（运行时从不重放）、脚本批准、浏览器权限、敏感字段授权、`pauseReason=user` 的提问。
+模型输入带 `goalMode=true`，提示模型优先重新规划、只在页面显示效果缺失时重做，且不重复可能已发生的提交/删除/支付/发送。目标模式下 run_script 与真实输入不暂停批准，见[侧栏批准](#侧栏批准)。不变的边界：轮数预算、`executing` 中断只读核对、重新观察或暂停（运行时从不重放）、上传与附件批准、浏览器权限、敏感字段授权、`pauseReason=user` 的提问。
 
 ## 等待与核对
 
@@ -83,8 +83,8 @@
 | 只读结果重复：自上次网页动作（dispatch 不是 not_sent）或继续/补充指令/回答选择（`readsFrom`）以来，observe、view_image、run_script、history_read、记忆/技能读取的结果与本段内更早一条相同（同动作、同 id/value（run_script 不比代码）、同 code 与 observed/result） | 每轮模型请求前计数；达 3 次时追加一条 `NO_NEW_INFORMATION`（action=replan，本段只一次）提示换方法；达 6 次（目标模式 8 次）暂停为 `no_progress` |
 | `INPUT_CANCELLED`、`INVALID_FIELD_VALUE`、`UNSUPPORTED_EDITABLE` | 暂停（reason=input），不重放 |
 | 权限不足、受保护页面 | 暂停；其他错误标 failed |
-| run_script | 本轮不可用则暂停为 access；否则暂停为 script_approval，见 [侧栏批准](#侧栏批准) |
-| 页面截图、`click_point`、`trusted:true` | 开关开启且本任务无授权时暂停为 real_input_approval，见 [侧栏批准](#侧栏批准) |
+| run_script | 本轮不可用则暂停为 access；否则（无本任务授权且不在目标模式时）暂停为 script_approval，见 [侧栏批准](#侧栏批准) |
+| 页面截图、`click_point`、`trusted:true` | 开关开启、本任务无授权且不在目标模式时暂停为 real_input_approval，见 [侧栏批准](#侧栏批准) |
 | request_sensitive_access | 暂停为 sensitive_access，等待可信侧栏确认；确认后轮换代次，重新观察；拒绝保留屏蔽并暂停，不占自主恢复次数 |
 | 普通阻碍导致模型请求暂停 | 最多追加 3 次重新规划 |
 
@@ -116,6 +116,7 @@ pending 是执行所需的完整待执行记录（真实输入的带 `inputKind`
 - 拒绝：结果记拒绝 code（dispatch=not_sent、recovery=replan），任务回到 running 并重新观察，模型改用其他方法。
 - 批准：当前标签、URL 与来源须与请求一致，否则记 `STALE` 不执行（scope=task 也不授予）；一致则 phase=approved。下一 tick 再核对标签和 URL 后执行这一次：脚本与点击写 executing 检查点后派发（脚本另核对文档 ID），截图直接截取。worker 在 approved 阶段重启会执行这一次；进入 executing 后中断按结果不确定暂停，不重放。
 - 本任务内允许（scope=task）：另写 `{scope:'task', origin, tabId, grantedAt}`。之后同类动作在存储写入的同一步核对授权仍在且 `tabId`、`origin` 与当前执行标签和快照来源一致，一致则不暂停、直接执行（脚本完整代码仍记入结果）；不一致则丢弃授权并照常暂停。同来源的新文档保留授权。真实输入授权还让到不了的目标自动改用真实输入（policy `inputApproval='task'`，见[真实输入](browser-tools.md#真实输入)），没有授权时该回退返回 `REAL_INPUT_APPROVAL_REQUIRED`。
+- 目标模式：`gate` 在同一步存储写入中见到 `goalMode===true`、执行标签与快照来源一致时，脚本与真实输入都不暂停、直接执行（事件记「目标模式：…」，脚本完整代码仍记入结果），不写 `scriptApproval`/`inputApproval`；到不了的目标也按 `inputApproval='task'` 回退。关闭目标模式后下一次同类动作照常暂停。前提不变：脚本须本轮可用，真实输入须[开关](browser-tools.md#真实输入)开启。上传与附件批准不受影响。
 - 授权清除：侧栏「撤销」、结束任务、清空、新建任务、切换来源（`switchOrigin` 重建记录）、切换执行标签（`switchTab` 置空）；脚本另在 `userScripts` 权限移除时，真实输入另在开关关闭时（设置变更 → `reviewApprovals`，以及每轮检测到关闭时）。停止、接管、补充指令不清除。撤销不影响已写入 pending 的这一次执行。开关关闭时即使已批准也不 attach（`REAL_INPUT_DISABLED`）。
 - 作废：停止、接管、补充指令、结束、导航（暂停中导航记 `script_stale` / `input_stale`）、页面加载、执行标签关闭都会丢弃待批准请求或未派发的已批准动作，结果记作废 code（not_sent）。
 

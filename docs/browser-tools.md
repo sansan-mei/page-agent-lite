@@ -115,7 +115,7 @@ observe 的 value：
 `cdp-tools.js`（`PageAgentCdp`，后台在 `browser-tools.js` 之前加载）经 `chrome.debugger` 发送真实鼠标输入。
 
 - 开关：只有 storage.local `debuggerEnabled === true`（设置页「真实输入与截图」，默认关）时才 attach。`ensure` 每次读取，关闭时抛 `REAL_INPUT_DISABLED`（not_sent），什么都不连接；监听 `storage.onChanged`，改为非 true 时立即 detach 所有会话。运行器每轮读 `tools.realInputEnabled()` 作为 `capabilities.realInput`：关闭时系统提示与原生工具里没有页面截图来源（`view_image` 只剩 `imageN`）、`click_point` 和 `trusted`，NO_CHANGE 提示改为只观察核实；模型仍发出时运行器/后台记 `REAL_INPUT_DISABLED`（not_sent、replan，message 提示可在设置中开启），不量坐标、不遮盖、不截图。开关是总闸，开启后每次使用仍需批准（下一条）。
-- 批准：页面截图、`click_point`、`trusted:true` 的 click/hover 在 attach 前由运行器暂停为 `real_input_approval`，用户在侧栏选「允许一次」「本任务内允许」或拒绝，流程见 [运行器](agent-runtime.md#侧栏批准)。运行器把结果作为 policy `inputApproval` 传入：`action`（这次动作已批准）或 `task`（本任务在该标签页与来源有授权）；`realInput`、`pointClick`、`screenshot` 缺少它时返回/抛出 `REAL_INPUT_APPROVAL_REQUIRED`（not_sent），什么都不量、不连接。
+- 批准：页面截图、`click_point`、`trusted:true` 的 click/hover 在 attach 前由运行器暂停为 `real_input_approval`，用户在侧栏选「允许一次」「本任务内允许」或拒绝；目标模式下不暂停。流程见 [运行器](agent-runtime.md#侧栏批准)。运行器把结果作为 policy `inputApproval` 传入：`action`（这次动作已批准）或 `task`（本任务在该标签页与来源有授权，或在目标模式）；`realInput`、`pointClick`、`screenshot` 缺少它时返回/抛出 `REAL_INPUT_APPROVAL_REQUIRED`（not_sent），什么都不量、不连接。
 
 - 会话：每个执行标签页一个，归属一个 taskId；第一次需要时 attach（协议 1.3），同一任务内复用，换任务先 detach。运行器在任务离开 running/waiting_page（完成、暂停、停止、失败）、接管、结束、清空、切换执行标签时调用 `tools.releaseInput(tabId)` detach；worker 启动恢复时对非运行任务的标签也 detach 一次（清理重启前遗留的会话）。标签关闭由浏览器自动断开。
 - 命令白名单：`Input.dispatchMouseEvent` 与[截图](#截图)用的 `Page.captureScreenshot`。鼠标参数只允许 type（mouseMoved/mousePressed/mouseReleased）、x、y、button（none/left）、buttons、clickCount（0/1）、pointerType=mouse。点击 = 移动 + 按下 + 抬起；悬停 = 移动。不转发其他方法，不接受模型给的方法或参数；坐标来自快照目标，或来自运行时核对换算后的 [坐标点击](#坐标点击)。
@@ -215,7 +215,7 @@ observe 的 value：
 - 前提：可选权限 `userScripts`（设置页「脚本执行」由点击申请）、Chrome 135+（`userScripts.execute`），且扩展详情页「允许用户脚本」已打开（Chrome 138+；135–137 为开发者模式）。`status(chrome)` 返回 `{permission, api, available}`。
 - 暴露：后台每轮计算一次 `available`，作为 `capabilities.scripts` 同时决定系统提示词末尾的 run_script 说明、原生 tools 列表和 JSON 模式的动作列表。不可用的轮次模型看不到该工具（不占 schema 上下文，也不会请求用户无法批准的脚本）。注册表始终含 run_script，`agentPlan` 照常校验参数；模型在不可用的轮次仍返回它时不执行，暂停为 `access`，消息写明缺权限还是缺浏览器开关。
 - 参数：value 为代码字符串（≤ 20000 字符）或 `{code, world}`，world 为 `USER_SCRIPT`（默认，隔离环境、可访问 DOM、不受网页 CSP 限制）或 `MAIN`（可访问网页 JS 全局；改写 `window.confirm` 等网页函数只在 MAIN 生效）；不接受 id。代码作为 async 函数体在当前标签顶层框架执行，`return` 的值转成字符串返回。
-- 批准：商店包执行前暂停为 `script_approval`，侧栏显示完整代码，用户选择「允许一次」或「本任务内允许」（之后本任务在同一标签页、同一来源的脚本自动执行，完整代码仍记入对话，可随时撤销）；没有跨任务的「始终允许」。流程见 [运行器](agent-runtime.md#侧栏批准)。
+- 批准：商店包执行前暂停为 `script_approval`，侧栏显示完整代码，用户选择「允许一次」或「本任务内允许」（之后本任务在同一标签页、同一来源的脚本自动执行，完整代码仍记入对话，可随时撤销）；没有跨任务的「始终允许」。任务在目标模式时不暂停，直接执行，完整代码同样记入对话。流程见 [运行器](agent-runtime.md#侧栏批准)。
 - 执行：校验来源与主机权限、标签 URL 与待执行记录一致、`status` 可用，再用 `agent:document` 只读探测内容脚本的文档 ID（不一致或无响应记 `STALE`，不执行），之后调用一次 `chrome.userScripts.execute`；USER_SCRIPT 环境设置为允许 eval。结果 `SCRIPT_RESULT`（`observed.result` ≤ 4000 字符，`truncated`、`world`）、`SCRIPT_ERROR`（`observed.error`）、`SCRIPT_TIMEOUT`（30 秒未返回，status=unknown，不重发）。dispatch=sent、recovery=observe，执行后重新观察。
 - 未执行的回执（dispatch=not_sent）：`SCRIPT_REJECTED`（用户拒绝，recovery=replan）、`STALE`（页面或文档已变）、`SCRIPT_DISCARDED`（停止、接管、补充指令、导航、执行标签关闭使待批准请求作废）、`PERMISSION_DENIED`（执行前发现不可用）。
 

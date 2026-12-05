@@ -175,7 +175,7 @@ test('turning goal mode on requests userScripts in the click and hints once when
  assert.equal(p.$('goal-mode').getAttribute('aria-pressed'),'true');
  assert.deepEqual(p.requests(),[['request',JSON.stringify({permissions:['userScripts']}),true]]);
  assert.equal(p.$('script-setup').hidden,false);
- assert.equal(p.$('script-toggle-setup').querySelector('span').textContent,tr('spScriptSetup'));assert.equal(p.$('real-input-setup').hidden,true);
+ assert.equal(p.$('script-toggle-setup').querySelector('span').textContent,tr('spScriptSetup'));
  assert.equal(p.$('script-setup-open').textContent,tr('spScriptSetupOpen'));
  p.fire(p.$('script-setup-open'));
  assert.deepEqual(p.log.at(-1),['open','chrome://extensions/?id=abcdef']);
